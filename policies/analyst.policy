@@ -1,0 +1,51 @@
+# analyst.policy: the ANALYST role. Watches business performance and tells
+# management when revenue, margin, stock, receivables or customers move.
+
+# Weekly revenue fell more than 15%: alert and drill into revenue.
+RULE revenue_drop ON sales
+  WHEN pct_change(revenue, 7d) < -15
+  THEN ALERT HIGH "Weekly revenue down >15%"; DRILLDOWN revenue
+END
+
+# Revenue above the 30-day mean plus three standard deviations: flag the
+# anomaly and ask the agent to explain it.
+RULE revenue_spike ON sales
+  WHEN revenue > avg(revenue, 30d) + 3 * stddev(revenue, 30d)
+  THEN FLAG anomaly; EXPLAIN
+END
+
+# Margin under 20% while unit cost rose more than 10% in 30 days.
+RULE margin_squeeze ON sales
+  WHEN gross_margin < 20 AND pct_change(unit_cost, 30d) > 10
+  THEN ALERT MEDIUM "Margin squeeze"; DRILLDOWN gross_margin
+END
+
+# The last 30 days of revenue reached the monthly target: report it.
+RULE target_hit ON sales
+  WHEN sum(revenue, 30d) >= monthly_target
+  THEN REPORT target_summary
+END
+
+# Stock fell below the reorder point: alert and reorder 200 units.
+RULE stockout_risk ON inventory
+  WHEN stock_level < reorder_point
+  THEN ALERT MEDIUM "Reorder needed"; REORDER 200
+END
+
+# Valuable stock that has not sold for 90 days: recommend a markdown.
+RULE dead_stock ON inventory
+  WHEN days_since_last_sale > 90 AND stock_value > 5000
+  THEN RECOMMEND markdown
+END
+
+# Too many overdue invoices or too much overdue money: escalate to the CFO.
+RULE overdue_ar ON payments
+  WHEN overdue_invoices > 10 OR overdue_amount > 100000
+  THEN ALERT HIGH "Receivables at risk"; ESCALATE cfo
+END
+
+# Active customers fell more than 5% in 30 days: alert and report churn.
+RULE churn_signal ON customers
+  WHEN pct_change(active_customers, 30d) < -5
+  THEN ALERT MEDIUM "Customer churn"; REPORT churn
+END

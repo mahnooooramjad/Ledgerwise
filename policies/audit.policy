@@ -1,0 +1,39 @@
+# audit.policy: the AUDIT role. Watches internal controls and fraud signals
+# and raises audit findings, holds or escalations.
+
+# Any payment above 50,000 is held and escalated for review.
+RULE large_txn ON payments
+  WHEN amount > 50000
+  THEN FINDING HIGH "Large payment needs review"; HOLD transaction; ESCALATE finance_manager
+END
+
+# Same vendor and same amount more than once in 7 days: possible duplicate.
+RULE duplicate_payment ON payments
+  WHEN count_same(vendor_id, amount, 7d) > 1
+  THEN FINDING HIGH "Possible duplicate payment"; HOLD transaction
+END
+
+# A round-thousand payment of 10,000 or more posted at the weekend.
+RULE weekend_round_payment ON payments
+  WHEN is_weekend == 1 AND amount % 1000 == 0 AND amount >= 10000
+  THEN FINDING LOW "Round-sum payment posted at weekend"
+END
+
+# An approval above the approver's authority limit.
+RULE over_limit_approval ON approvals
+  WHEN amount > approver_limit
+  THEN FINDING CRITICAL "Approved above authority limit"; ESCALATE internal_audit
+END
+
+# Refund rate doubled against its 30-day mean, or more than 50 refunds in a
+# day: suspend automatic refunds.
+RULE refund_surge ON returns
+  WHEN refund_rate > 2 * avg(refund_rate, 30d) OR count(refund_amount, 1d) > 50
+  THEN FINDING HIGH "Refund surge"; SUSPEND auto_refunds
+END
+
+# A sales record with missing fields is quarantined, not analysed.
+RULE bad_record ON sales
+  WHEN NOT (missing_fields == 0)
+  THEN QUARANTINE
+END
