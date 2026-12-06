@@ -1,0 +1,30 @@
+# broken.policy: five rules, two with syntax errors, for the error-recovery demo.
+
+# OK: weekly revenue drop.
+RULE revenue_drop ON sales
+  WHEN pct_change(revenue, 7d) < -15
+  THEN ALERT HIGH "Weekly revenue down >15%"; DRILLDOWN revenue
+END
+
+# BROKEN: END removed.
+RULE stockout_risk ON inventory
+  WHEN stock_level < reorder_point
+  THEN ALERT MEDIUM "Reorder needed"; REORDER 200
+
+# BROKEN: WHEN misspelled as WHN.
+RULE large_txn ON payments
+  WHN amount > 50000
+  THEN FINDING HIGH "Large payment needs review"; HOLD transaction; ESCALATE finance_manager
+END
+
+# OK: quarantine incomplete records.
+RULE bad_record ON sales
+  WHEN NOT (missing_fields == 0)
+  THEN QUARANTINE
+END
+
+# OK: overdue receivables.
+RULE overdue_ar ON payments
+  WHEN overdue_invoices > 10 OR overdue_amount > 100000
+  THEN ALERT HIGH "Receivables at risk"; ESCALATE cfo
+END

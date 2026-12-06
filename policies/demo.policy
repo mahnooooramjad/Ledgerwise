@@ -1,0 +1,7 @@
+# demo.policy: one rule, used for the parse-tree screenshot in VS Code.
+
+# Revenue above the 30-day mean plus three standard deviations.
+RULE revenue_spike ON sales
+  WHEN revenue > avg(revenue, 30d) + 3 * stddev(revenue, 30d)
+  THEN FLAG anomaly; EXPLAIN
+END

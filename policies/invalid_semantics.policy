@@ -1,0 +1,20 @@
+# invalid_semantics.policy: three rules that PARSE but are semantically wrong.
+# The validator must reject each one with exactly one semantic issue.
+
+# WRONG: avg needs a window, e.g. avg(revenue, 30d).
+RULE avg_without_window ON sales
+  WHEN revenue > avg(revenue)
+  THEN FLAG anomaly
+END
+
+# WRONG: count_same compares at least two fields; only vendor_id is given.
+RULE count_same_one_field ON payments
+  WHEN count_same(vendor_id, 7d) > 1
+  THEN HOLD transaction
+END
+
+# WRONG: overdue_amount belongs to payments, not to inventory records.
+RULE wrong_stream_metric ON inventory
+  WHEN overdue_amount > 1000
+  THEN ALERT LOW "Overdue stock money"
+END
