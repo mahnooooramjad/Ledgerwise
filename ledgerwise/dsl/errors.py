@@ -69,3 +69,23 @@ class CollectingErrorListener(ErrorListener):
     def issues(self) -> tuple[SyntaxIssue, ...]:
         """Returns the errors recorded so far, in the order they were reported."""
         return tuple(self._issues)
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticIssue:
+    """One semantic error: a rule that parses but has no valid meaning.
+
+    Requires: ``line``/``column`` locate the offending construct as in
+        SyntaxIssue (``0:0`` when the node was built without a position);
+        ``rule`` is the rule's name; ``message`` explains the problem.
+    Effects: none; immutable value. ``str()`` gives ``line L:C rule R: message``.
+    Raises: nothing.
+    """
+
+    line: int
+    column: int
+    rule: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"line {self.line}:{self.column} rule {self.rule}: {self.message}"
