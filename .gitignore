@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# ANTLR VS Code extension output
+.antlr/
+
+# Course hand-outs kept locally, not versioned
+*.pdf
+*.docx

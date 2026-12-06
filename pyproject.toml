@@ -1,0 +1,18 @@
+[project]
+name = "ledgerwise"
+version = "0.2.0"
+description = "Ledgerwise: LedgerPolicy, a little language for continuous business analysis and auditing"
+requires-python = ">=3.12"
+dependencies = ["antlr4-python3-runtime==4.13.2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["ledgerwise"]
+omit = ["ledgerwise/dsl/generated/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
