@@ -61,6 +61,8 @@ The parser is generated with:
 
 **VS Code:** open the folder and install the recommended extensions (Python, and *ANTLR4 grammar syntax support* by Mike Lischke). `.vscode/settings.json` selects `.venv` and enables pytest. `.vscode/launch.json` has **Ledgerwise demo** and **Debug ANTLR4 grammar (parse tree)**. On Linux/macOS, change the interpreter path in `settings.json` to `.venv/bin/python`.
 
+The parse-tree debugger reads ANTLR interpreter data from `ledgerwise/dsl/.antlr/` (git-ignored). Run `scripts/gen.ps1` or `scripts/gen.sh` once after cloning to create it; otherwise F5 fails with *"Debugger creation failed ... no interpreter data has been generated yet"*.
+
 ## Project layout
 
 ```

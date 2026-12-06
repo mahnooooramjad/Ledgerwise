@@ -6,4 +6,8 @@ set -eu
 cd "$(dirname "$0")/.."
 antlr4 -v 4.13.2 -Dlanguage=Python3 -visitor -no-listener \
   -o ledgerwise/dsl/generated ledgerwise/dsl/LedgerPolicy.g4
-echo "Regenerated ledgerwise/dsl/generated"
+# The VS Code ANTLR4 extension's debugger (launch config "Debug ANTLR4 grammar")
+# reads interpreter data from .antlr/ next to the grammar; provide it.
+mkdir -p ledgerwise/dsl/.antlr
+cp ledgerwise/dsl/generated/LedgerPolicy.interp ledgerwise/dsl/generated/LedgerPolicyLexer.interp ledgerwise/dsl/.antlr/
+echo "Regenerated ledgerwise/dsl/generated and ledgerwise/dsl/.antlr"
