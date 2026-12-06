@@ -67,7 +67,11 @@ class CollectingErrorListener(ErrorListener):
 
     @property
     def issues(self) -> tuple[SyntaxIssue, ...]:
-        """Returns the errors recorded so far, in the order they were reported."""
+        """Returns the errors recorded so far, in the order they were reported.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return tuple(self._issues)
 
 

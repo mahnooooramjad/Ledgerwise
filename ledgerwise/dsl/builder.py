@@ -64,11 +64,21 @@ class AstBuilder(LedgerPolicyVisitor):
     # ------------------------------------------------------------ structure
 
     def visitPolicy(self, ctx: P.PolicyContext) -> Policy:
-        """Returns a Policy of all rules under ``ctx``, in source order."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns a Policy of all rules under ``ctx``, in source order.
+        Raises: nothing when the requirement holds.
+        """
         return Policy(tuple(self.visit(r) for r in ctx.policyRule()))
 
     def visitPolicyRule(self, ctx: P.PolicyRuleContext) -> Rule:
-        """Returns the Rule for ``RULE name ON stream WHEN ... THEN ... END``."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns the Rule for ``RULE name ON stream WHEN ... THEN ... END``.
+        Raises: nothing when the requirement holds.
+        """
         return Rule(
             name=ctx.name.text,
             stream=Stream(ctx.stream().getText()),
@@ -80,57 +90,122 @@ class AstBuilder(LedgerPolicyVisitor):
     # ------------------------------------------------------------ conditions
 
     def visitNotCond(self, ctx: P.NotCondContext) -> Condition:
-        """Returns Not(operand)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Not(operand).
+        Raises: nothing when the requirement holds.
+        """
         return Not(self.visit(ctx.condition()))
 
     def visitAndCond(self, ctx: P.AndCondContext) -> Condition:
-        """Returns And(left, right)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns And(left, right).
+        Raises: nothing when the requirement holds.
+        """
         return And(self.visit(ctx.condition(0)), self.visit(ctx.condition(1)))
 
     def visitOrCond(self, ctx: P.OrCondContext) -> Condition:
-        """Returns Or(left, right)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Or(left, right).
+        Raises: nothing when the requirement holds.
+        """
         return Or(self.visit(ctx.condition(0)), self.visit(ctx.condition(1)))
 
     def visitParenCond(self, ctx: P.ParenCondContext) -> Condition:
-        """Returns the inner condition; the parentheses are now tree shape."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns the inner condition; the parentheses are now tree shape.
+        Raises: nothing when the requirement holds.
+        """
         return self.visit(ctx.condition())
 
     def visitCompareCond(self, ctx: P.CompareCondContext) -> Condition:
-        """Returns Comparison(op, left, right)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Comparison(op, left, right).
+        Raises: nothing when the requirement holds.
+        """
         return Comparison(CompOp(ctx.COMP().getText()), self.visit(ctx.expr(0)), self.visit(ctx.expr(1)))
 
     # ------------------------------------------------------------ expressions
 
     def visitNegExpr(self, ctx: P.NegExprContext) -> Expr:
-        """Returns the negation of the operand, folding ``-<number>`` to a Number."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns the negation of the operand, folding ``-<number>`` to a Number.
+        Raises: nothing when the requirement holds.
+        """
         return negate(self.visit(ctx.expr()))
 
     def visitMulExpr(self, ctx: P.MulExprContext) -> Expr:
-        """Returns BinOp for ``*``, ``/`` or ``%``."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns BinOp for ``*``, ``/`` or ``%``.
+        Raises: nothing when the requirement holds.
+        """
         return BinOp(ArithOp(ctx.op.text), self.visit(ctx.expr(0)), self.visit(ctx.expr(1)))
 
     def visitAddExpr(self, ctx: P.AddExprContext) -> Expr:
-        """Returns BinOp for ``+`` or ``-``."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns BinOp for ``+`` or ``-``.
+        Raises: nothing when the requirement holds.
+        """
         return BinOp(ArithOp(ctx.op.text), self.visit(ctx.expr(0)), self.visit(ctx.expr(1)))
 
     def visitFuncExpr(self, ctx: P.FuncExprContext) -> Expr:
-        """Returns the FuncCall of the nested ``func``."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns the FuncCall of the nested ``func``.
+        Raises: nothing when the requirement holds.
+        """
         return self.visit(ctx.func())
 
     def visitNumberExpr(self, ctx: P.NumberExprContext) -> Expr:
-        """Returns Number; integral literals without a point stay ints."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Number; integral literals without a point stay ints.
+        Raises: nothing when the requirement holds.
+        """
         return Number(_number(ctx.NUMBER().getText()))
 
     def visitMetricExpr(self, ctx: P.MetricExprContext) -> Expr:
-        """Returns MetricRef with its source position."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns MetricRef with its source position.
+        Raises: nothing when the requirement holds.
+        """
         return MetricRef(ctx.ID().getText(), _pos(ctx.start))
 
     def visitParenExpr(self, ctx: P.ParenExprContext) -> Expr:
-        """Returns the inner expression; the parentheses are now tree shape."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns the inner expression; the parentheses are now tree shape.
+        Raises: nothing when the requirement holds.
+        """
         return self.visit(ctx.expr())
 
     def visitFunc(self, ctx: P.FuncContext) -> FuncCall:
-        """Returns FuncCall(name, args, window or None) with its source position."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns FuncCall(name, args, window or None) with its source position.
+        Raises: nothing when the requirement holds.
+        """
         window_token = ctx.WINDOW()
         window = None
         if window_token is not None:
@@ -146,21 +221,46 @@ class AstBuilder(LedgerPolicyVisitor):
     # ------------------------------------------------------------ actions
 
     def visitAlertAction(self, ctx: P.AlertActionContext) -> Action:
-        """Returns Alert(severity, message without quotes)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Alert(severity, message without quotes).
+        Raises: nothing when the requirement holds.
+        """
         return Alert(Severity(ctx.SEVERITY().getText()), ctx.STRING().getText()[1:-1])
 
     def visitFindingAction(self, ctx: P.FindingActionContext) -> Action:
-        """Returns Finding(severity, message without quotes)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Finding(severity, message without quotes).
+        Raises: nothing when the requirement holds.
+        """
         return Finding(Severity(ctx.SEVERITY().getText()), ctx.STRING().getText()[1:-1])
 
     def visitTargetAction(self, ctx: P.TargetActionContext) -> Action:
-        """Returns TargetedAction(verb, target)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns TargetedAction(verb, target).
+        Raises: nothing when the requirement holds.
+        """
         return TargetedAction(Verb(ctx.verb.text), ctx.ID().getText())
 
     def visitReorderAction(self, ctx: P.ReorderActionContext) -> Action:
-        """Returns Reorder(quantity)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns Reorder(quantity).
+        Raises: nothing when the requirement holds.
+        """
         return Reorder(_number(ctx.NUMBER().getText()))
 
     def visitSimpleAction(self, ctx: P.SimpleActionContext) -> Action:
-        """Returns SimpleAction(verb)."""
+        """Builds one AST node from this parse-tree node.
+
+        Requires: ``ctx`` is free of syntax errors.
+        Returns SimpleAction(verb).
+        Raises: nothing when the requirement holds.
+        """
         return SimpleAction(Verb(ctx.verb.text))

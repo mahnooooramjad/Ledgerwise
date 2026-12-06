@@ -93,6 +93,11 @@ class WindowFunctions(Protocol):
     ``pct_change`` = (latest - earliest) / earliest * 100, a percentage;
     ``count_same`` = how many records in the window have the same values as
     the current record in all listed fields (the current one included).
+
+    Requires: implementations answer every call that passed validation, or
+        raise LookupError.
+    Effects: implementations may read history; they must not change the record.
+    Raises: see ``value``.
     """
 
     def value(self, call: FuncCall, stream: Stream, record: Record) -> float:
@@ -146,7 +151,11 @@ class RuleOutcome:
 
     @property
     def actions(self) -> tuple[Action, ...]:
-        """Returns the rule's actions if it fired, else an empty tuple."""
+        """Returns the rule's actions if it fired, else an empty tuple.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return self.rule.actions if self.fired else ()
 
 

@@ -36,7 +36,12 @@ from enum import Enum
 
 
 class Stream(Enum):
-    """A business record stream a rule can watch (grammar rule ``stream``)."""
+    """A business record stream a rule can watch (grammar rule ``stream``).
+
+    Requires: nothing; members are fixed by the grammar.
+    Effects: none; members are immutable singletons, compared with ``is``.
+    Raises: ValueError when looked up by a spelling the grammar lacks.
+    """
 
     SALES = "sales"
     INVENTORY = "inventory"
@@ -47,7 +52,12 @@ class Stream(Enum):
 
 
 class Severity(Enum):
-    """Severity of an ALERT or FINDING, lowest first (token ``SEVERITY``)."""
+    """Severity of an ALERT or FINDING, lowest first (token ``SEVERITY``).
+
+    Requires: nothing; members are fixed by the grammar.
+    Effects: none; members are immutable singletons, compared with ``is``.
+    Raises: ValueError when looked up by a spelling the grammar lacks.
+    """
 
     LOW = "LOW"
     MEDIUM = "MEDIUM"
@@ -56,7 +66,12 @@ class Severity(Enum):
 
 
 class Verb(Enum):
-    """Every action keyword of the language."""
+    """Every action keyword of the language.
+
+    Requires: nothing; members are fixed by the grammar.
+    Effects: none; members are immutable singletons, compared with ``is``.
+    Raises: ValueError when looked up by a spelling the grammar lacks.
+    """
 
     ALERT = "ALERT"
     FINDING = "FINDING"
@@ -81,7 +96,12 @@ SIMPLE_VERBS: frozenset[Verb] = frozenset({Verb.QUARANTINE, Verb.EXPLAIN})
 
 
 class CompOp(Enum):
-    """Comparison operator (token ``COMP``)."""
+    """Comparison operator (token ``COMP``).
+
+    Requires: nothing; members are fixed by the grammar.
+    Effects: none; members are immutable singletons, compared with ``is``.
+    Raises: ValueError when looked up by a spelling the grammar lacks.
+    """
 
     LT = "<"
     LE = "<="
@@ -92,7 +112,12 @@ class CompOp(Enum):
 
 
 class ArithOp(Enum):
-    """Binary arithmetic operator."""
+    """Binary arithmetic operator.
+
+    Requires: nothing; members are fixed by the grammar.
+    Effects: none; members are immutable singletons, compared with ``is``.
+    Raises: ValueError when looked up by a spelling the grammar lacks.
+    """
 
     ADD = "+"
     SUB = "-"
@@ -102,12 +127,21 @@ class ArithOp(Enum):
 
     @property
     def precedence(self) -> int:
-        """Returns 2 for ``* / %`` and 1 for ``+ -``; higher binds tighter."""
+        """Returns 2 for ``* / %`` and 1 for ``+ -``; higher binds tighter.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return 2 if self in (ArithOp.MUL, ArithOp.DIV, ArithOp.MOD) else 1
 
 
 class FuncName(Enum):
-    """Window function name (token ``FUNC``)."""
+    """Window function name (token ``FUNC``).
+
+    Requires: nothing; members are fixed by the grammar.
+    Effects: none; members are immutable singletons, compared with ``is``.
+    Raises: ValueError when looked up by a spelling the grammar lacks.
+    """
 
     AVG = "avg"
     SUM = "sum"
@@ -212,7 +246,11 @@ class Window:
 
     @property
     def hours(self) -> int:
-        """Returns the window length in hours."""
+        """Returns the window length in hours.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return self.amount * (24 if self.unit == "d" else 1)
 
     def __str__(self) -> str:
@@ -244,7 +282,11 @@ class Number:
 
     @property
     def precedence(self) -> int:
-        """Returns the printing precedence: unary level if negative, else atom."""
+        """Returns the printing precedence: unary level if negative, else atom.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return _UNARY if self.value < 0 else _ATOM
 
     def __str__(self) -> str:
@@ -326,7 +368,11 @@ class BinOp:
 
     @property
     def precedence(self) -> int:
-        """Returns the operator's precedence (2 for * / %, 1 for + -)."""
+        """Returns the operator's precedence (2 for * / %, 1 for + -).
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return self.op.precedence
 
     def __str__(self) -> str:
@@ -499,7 +545,11 @@ class Alert:
 
     @property
     def verb(self) -> Verb:
-        """Returns Verb.ALERT."""
+        """Returns Verb.ALERT.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return Verb.ALERT
 
     def __str__(self) -> str:
@@ -524,7 +574,11 @@ class Finding:
 
     @property
     def verb(self) -> Verb:
-        """Returns Verb.FINDING."""
+        """Returns Verb.FINDING.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return Verb.FINDING
 
     def __str__(self) -> str:
@@ -573,7 +627,11 @@ class Reorder:
 
     @property
     def verb(self) -> Verb:
-        """Returns Verb.REORDER."""
+        """Returns Verb.REORDER.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return Verb.REORDER
 
     def __str__(self) -> str:
@@ -666,7 +724,11 @@ class Policy:
 
     @property
     def rule_names(self) -> tuple[str, ...]:
-        """Returns the rule names in source order."""
+        """Returns the rule names in source order.
+
+        Requires: nothing.
+        Raises: nothing.
+        """
         return tuple(r.name for r in self.rules)
 
     def rules_on(self, stream: Stream) -> tuple[Rule, ...]:
