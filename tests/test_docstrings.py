@@ -26,6 +26,7 @@ MODULES = [
     "ledgerwise.domain.records",
     "ledgerwise.domain.ledger_state",
     "ledgerwise.domain.window_store",
+    "ledgerwise.routing.escalation_router",
 ]
 
 
