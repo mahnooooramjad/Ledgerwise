@@ -1,0 +1,5 @@
+# Development extras: only needed to regenerate the parser from
+# ledgerwise/dsl/LedgerPolicy.g4 (scripts/gen.ps1 or scripts/gen.sh; needs Java
+# or lets antlr4-tools download a JRE).
+-r requirements.txt
+antlr4-tools==0.2.2

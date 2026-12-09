@@ -1,88 +1,43 @@
-# Ledgerwise: LedgerPolicy, a little language for continuous auditing
+# Ledgerwise: LedgerPolicy Little Language (SE314 Assignment 2)
 
-**SE314 Software Construction, Assignment 2, NUST SEECS.** Task: code at least 10 rules in our project's little language.
+**NUST SEECS** · SE314 Software Construction · Instructor: **Dr. Sidra Sultana**
 
-Ledgerwise is an agentic business analyst and auditor. Business records (sales, inventory, payments, approvals, returns, customers) arrive as a stream, and rules written in **LedgerPolicy** fire automatically on every arriving record. Two policy files give two agent roles on one engine: `analyst.policy` watches business performance (8 rules) and `audit.policy` watches controls and fraud (6 rules). The design follows *Continuous auditing with a multi-agent system* (Decision Support Systems 42(4), 2007).
+| Name | CMS ID |
+|------|--------|
+| Amina Nauman | 505389 |
+| Mahnoor Amjad | 503202 |
+| Rabia Ashfaq | 501656 |
 
-```
-RULE large_txn ON payments
-  WHEN amount > 50000
-  THEN FINDING HIGH "Large payment needs review"; HOLD transaction; ESCALATE finance_manager
-END
-```
+## How to run
 
-In the semester project, Ledgerwise extends our earlier open-source project *ai-business-analyst* (a LangGraph agent that answers business questions on request). It follows the TradingAgents multi-agent design (arXiv 2412.20138), and LedgerPolicy is what makes it trigger automatically. This assignment builds the language on its own: grammar, AST, parser with error recovery, semantic validator and evaluator.
-
----
-
-## Why an external DSL?
-
-The brief contrasts an **external** DSL (its own syntax, lexer, parser and interpreter) with an **internal** one (built inside a host language from its functions and types). We chose external for four reasons:
-
-1. **Rules are written and reviewed by auditors and analysts, not Python developers.** `WHEN amount > 50000 THEN HOLD transaction` reads like the control it implements. An internal DSL would still look like Python: `rule("large_txn").on(PAYMENTS).when(m("amount") > 50000)`.
-2. **The language is closed, which matters for an auditor.** A LedgerPolicy rule can only read the record's metrics, call six window functions and choose from twelve fixed actions. An internal DSL runs inside Python, so a "rule" could import `os` or change state, and nobody can prove what a policy file does just by reading it.
-3. **Errors are in the domain's terms.** The parser says `line 16:2 mismatched input 'WHN' expecting 'WHEN'`, and the validator says `metric 'overdue_amount' is not in the inventory schema`. With an internal DSL, the same mistake surfaces as a Python traceback.
-4. **Rules are data.** A policy can be stored, versioned, diffed, shown to a reviewer and printed back from its AST (`parse(str(rule)) == rule` is tested), independently of the host language of the semester project's agent runtime.
-
-**Why not a system prompt?** An LLM reading "hold any payment over 50,000" is not deterministic, so the same record can give different answers. An LLM cannot be tested exactly at a threshold (50,000 must *not* fire, 50,001 must), and it costs a model call per record. Audit controls must fire reproducibly. In Ledgerwise, the LLM agent comes in *after* a rule fires (`EXPLAIN`, `DRILLDOWN`); it never decides *whether* a control fires.
-
-**Why not a JSON config?** JSON can hold the same tree, but then people write the AST by hand. `revenue > avg(revenue, 30d) + 3 * stddev(revenue, 30d)` becomes about 20 lines of nested `{"op": ..., "left": ..., "right": ...}`. Precedence would have to be spelled out by nesting, and errors would point at JSON paths instead of rules. JSON is a good *serialisation* of our AST later. It is a poor language for people to write.
-
-## Setup and run
-
-The repository includes the generated parser, so Java is **not** needed to run the code or the tests. It is needed only to regenerate the parser after editing the grammar (`antlr4-tools` downloads a JRE if none is installed).
+Needs Python 3.12. No Java needed: the generated ANTLR parser is included.
 
 **Windows PowerShell**
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope Process Bypass
-python -m pip install -r requirements.txt
-python -m pytest                      # all tests
-python -m pytest --cov                # tests + coverage summary
-python -m ledgerwise.demo             # the four-section demo
-.\scripts\gen.ps1                     # only after editing LedgerPolicy.g4
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m pytest
+.\.venv\Scripts\python -m ledgerwise.demo
 ```
 
 **Linux / macOS**
 
 ```bash
 python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pytest
-python -m pytest --cov
-python -m ledgerwise.demo
-./scripts/gen.sh                      # only after editing LedgerPolicy.g4
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest
+.venv/bin/python -m ledgerwise.demo
 ```
 
-The parser is generated with:
-`antlr4 -v 4.13.2 -Dlanguage=Python3 -visitor -no-listener -o ledgerwise/dsl/generated ledgerwise/dsl/LedgerPolicy.g4`
+## What to look at first
 
-**VS Code:** open the folder and install the recommended extensions (Python, and *ANTLR4 grammar syntax support* by Mike Lischke). `.vscode/settings.json` selects `.venv` and enables pytest. `.vscode/launch.json` has **Ledgerwise demo** and **Debug ANTLR4 grammar (parse tree)**. On Linux/macOS, change the interpreter path in `settings.json` to `.venv/bin/python`.
-
-The parse-tree debugger reads ANTLR interpreter data from `ledgerwise/dsl/.antlr/` (git-ignored). Run `scripts/gen.ps1` or `scripts/gen.sh` once after cloning to create it; otherwise F5 fails with *"Debugger creation failed ... no interpreter data has been generated yet"*.
-
-## Project layout
-
-```
-ledgerwise/
-  dsl/
-    LedgerPolicy.g4      grammar (syntax), with the design decisions in its header
-    generated/           ANTLR 4.13.2 lexer, parser and visitor (committed)
-    errors.py            SyntaxIssue, SemanticIssue, CollectingErrorListener
-    parser.py            parse_policy -> ParseResult(policy, errors, valid_rule_names)
-    builder.py           AstBuilder(LedgerPolicyVisitor): parse tree -> AST
-    ast.py               immutable AST (representation)
-    validator.py         semantic checks and STREAM_SCHEMAS
-    evaluator.py         recursive evaluator (semantics) and WindowFunctions protocol
-    tree.py              ASCII rendering of ASTs
-  demo.py                python -m ledgerwise.demo
-policies/                analyst, audit, demo, broken, invalid_semantics
-tests/                   pytest suites; each file lists its partitions at the top
-scripts/                 gen.ps1 / gen.sh (regenerate parser), report_inputs.py
-docs/                    report-inputs.md, screenshots/
-```
+1. [`ledgerwise/dsl/LedgerPolicy.g4`](ledgerwise/dsl/LedgerPolicy.g4): the grammar, with every design decision explained in its header.
+2. [`policies/analyst.policy`](policies/analyst.policy) and [`policies/audit.policy`](policies/audit.policy): the 14 rules, two agent roles.
+3. [`policies/broken.policy`](policies/broken.policy): syntax errors; 2 reported, 3 of 5 rules recovered.
+4. [`policies/invalid_semantics.policy`](policies/invalid_semantics.policy): rules that parse but are semantically wrong; 3 issues reported.
+5. [`ledgerwise/demo.py`](ledgerwise/demo.py): run it to see the ASTs, error recovery, validation and the automatic trigger.
+6. [`tests/`](tests/): 297 tests, written before the code; each file lists its partitions at the top.
 
 ## The 14 rules
 
@@ -104,6 +59,90 @@ docs/                    report-inputs.md, screenshots/
 | 14 | `bad_record` | Audit | sales | Quarantines a sales record that has missing fields. |
 
 Together, the two files use every stream, all six functions, all four severities, all twelve action verbs, `NOT`/`AND`/`OR`, parentheses, unary minus, `%` and mixed precedence. This is not a claim from reading the files: `test_policies_cover_the_whole_language` and `test_policies_use_parentheses_and_unary_minus` in `tests/test_parser.py` prove it.
+
+## Overview
+
+Ledgerwise is an agentic business analyst and auditor. Business records (sales, inventory, payments, approvals, returns, customers) arrive as a stream, and rules written in **LedgerPolicy** fire automatically on every arriving record. Two policy files give two agent roles on one engine: `analyst.policy` watches business performance (8 rules) and `audit.policy` watches controls and fraud (6 rules). The design follows *Continuous auditing with a multi-agent system* (Decision Support Systems 42(4), 2007).
+
+```
+RULE large_txn ON payments
+  WHEN amount > 50000
+  THEN FINDING HIGH "Large payment needs review"; HOLD transaction; ESCALATE finance_manager
+END
+```
+
+In the semester project, Ledgerwise extends our earlier open-source project *ai-business-analyst* (a LangGraph agent that answers business questions on request). It follows the TradingAgents multi-agent design (arXiv 2412.20138), and LedgerPolicy is what makes it trigger automatically. This assignment builds the language on its own: grammar, AST, parser with error recovery, semantic validator and evaluator.
+
+## Why an external DSL?
+
+The brief contrasts an **external** DSL (its own syntax, lexer, parser and interpreter) with an **internal** one (built inside a host language from its functions and types). We chose external for four reasons:
+
+1. **Rules are written and reviewed by auditors and analysts, not Python developers.** `WHEN amount > 50000 THEN HOLD transaction` reads like the control it implements. An internal DSL would still look like Python: `rule("large_txn").on(PAYMENTS).when(m("amount") > 50000)`.
+2. **The language is closed, which matters for an auditor.** A LedgerPolicy rule can only read the record's metrics, call six window functions and choose from twelve fixed actions. An internal DSL runs inside Python, so a "rule" could import `os` or change state, and nobody can prove what a policy file does just by reading it.
+3. **Errors are in the domain's terms.** The parser says `line 16:2 mismatched input 'WHN' expecting 'WHEN'`, and the validator says `metric 'overdue_amount' is not in the inventory schema`. With an internal DSL, the same mistake surfaces as a Python traceback.
+4. **Rules are data.** A policy can be stored, versioned, diffed, shown to a reviewer and printed back from its AST (`parse(str(rule)) == rule` is tested), independently of the host language of the semester project's agent runtime.
+
+**Why not a system prompt?** An LLM reading "hold any payment over 50,000" is not deterministic, so the same record can give different answers. An LLM cannot be tested exactly at a threshold (50,000 must *not* fire, 50,001 must), and it costs a model call per record. Audit controls must fire reproducibly. In Ledgerwise, the LLM agent comes in *after* a rule fires (`EXPLAIN`, `DRILLDOWN`); it never decides *whether* a control fires.
+
+**Why not a JSON config?** JSON can hold the same tree, but then people write the AST by hand. `revenue > avg(revenue, 30d) + 3 * stddev(revenue, 30d)` becomes about 20 lines of nested `{"op": ..., "left": ..., "right": ...}`. Precedence would have to be spelled out by nesting, and errors would point at JSON paths instead of rules. JSON is a good *serialisation* of our AST later. It is a poor language for people to write.
+
+## Setup details
+
+The repository includes the generated parser, so Java is **not** needed to run the code or the tests. It is needed only to regenerate the parser after editing the grammar: install `requirements-dev.txt` (adds `antlr4-tools`, which downloads a JRE if none is installed) and run the gen script.
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope Process Bypass
+python -m pip install -r requirements.txt       # run + test (no Java needed)
+python -m pip install -r requirements-dev.txt   # only to regenerate the parser
+python -m pytest                      # all tests
+python -m pytest --cov                # tests + coverage summary
+python -m ledgerwise.demo             # the four-section demo
+.\scripts\gen.ps1                     # only after editing LedgerPolicy.g4
+```
+
+**Linux / macOS**
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt       # run + test (no Java needed)
+python -m pip install -r requirements-dev.txt   # only to regenerate the parser
+python -m pytest
+python -m pytest --cov
+python -m ledgerwise.demo
+./scripts/gen.sh                      # only after editing LedgerPolicy.g4
+```
+
+The parser is generated with:
+`antlr4 -v 4.13.2 -Dlanguage=Python3 -visitor -no-listener -o ledgerwise/dsl/generated ledgerwise/dsl/LedgerPolicy.g4`
+
+**VS Code:** open the folder and install the recommended extensions (Python, and *ANTLR4 grammar syntax support* by Mike Lischke). `.vscode/settings.json` selects `.venv` and enables pytest. `.vscode/launch.json` has **Ledgerwise demo** and **Debug ANTLR4 grammar (parse tree)**. On Linux/macOS, change the interpreter path in `settings.json` to `.venv/bin/python`.
+
+The parse-tree debugger reads ANTLR interpreter data from `ledgerwise/dsl/.antlr/` (git-ignored). Install `requirements-dev.txt` and run `scripts/gen.ps1` or `scripts/gen.sh` once to create it; otherwise F5 fails with *"Debugger creation failed ... no interpreter data has been generated yet"*.
+
+## Project layout
+
+```
+ledgerwise/
+  dsl/
+    LedgerPolicy.g4      grammar (syntax), with the design decisions in its header
+    generated/           ANTLR 4.13.2 lexer, parser and visitor (committed)
+    errors.py            SyntaxIssue, SemanticIssue, CollectingErrorListener
+    parser.py            parse_policy -> ParseResult(policy, errors, valid_rule_names)
+    builder.py           AstBuilder(LedgerPolicyVisitor): parse tree -> AST
+    ast.py               immutable AST (representation)
+    validator.py         semantic checks and STREAM_SCHEMAS
+    evaluator.py         recursive evaluator (semantics) and WindowFunctions protocol
+    tree.py              ASCII rendering of ASTs
+  demo.py                python -m ledgerwise.demo
+policies/                analyst, audit, demo, broken, invalid_semantics
+tests/                   pytest suites; each file lists its partitions at the top
+scripts/                 gen.ps1 / gen.sh (regenerate parser), report_inputs.py, make_submission.py
+docs/                    report-inputs.md, screenshots/
+```
 
 ## The language in three layers
 
@@ -192,13 +231,7 @@ Columns are 0-based, as ANTLR reports them.
 
 **When to build one, and when not.** Build it when the same kind of rule is written over and over by domain experts, and must be declarative, checkable and auditable. That is exactly the continuous-auditing setting, with a policy per role and more rules every quarter. Do not build one for a one-off check, or for a problem a library already solves. A single fixed threshold would just be an `if` statement.
 
-## Screenshots
-
-| | |
-|---|---|
-| All tests passing | ![tests passing](docs/screenshots/tests-passing.png) |
-| ANTLR parse tree of `demo.policy` | ![parse tree](docs/screenshots/parse-tree.png) |
-| Automatic trigger demo | ![demo trigger](docs/screenshots/demo-trigger.png) |
+Screenshots of the tests, parse tree and demo are in the PDF report.
 
 ## Tests
 
