@@ -16,3 +16,6 @@ dist/
 # Course hand-outs kept locally, not versioned
 *.pdf
 *.docx
+
+# External reference repositories (cloned for study, never committed)
+refs/

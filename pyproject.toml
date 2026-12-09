@@ -8,6 +8,7 @@ dependencies = ["antlr4-python3-runtime==4.13.2"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+norecursedirs = ["refs", ".venv", "dist", ".git", "*.egg-info"]
 addopts = "-q"
 
 [tool.coverage.run]
