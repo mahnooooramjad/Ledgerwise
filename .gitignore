@@ -19,3 +19,6 @@ dist/
 
 # External reference repositories (cloned for study, never committed)
 refs/
+
+# Charts written by the investigator agent
+out/

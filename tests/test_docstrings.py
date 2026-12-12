@@ -23,6 +23,13 @@ MODULES = [
     "ledgerwise.dsl.evaluator",
     "ledgerwise.dsl.tree",
     "ledgerwise.demo",
+    "ledgerwise.domain.records",
+    "ledgerwise.domain.ledger_state",
+    "ledgerwise.domain.window_store",
+    "ledgerwise.routing.escalation_router",
+    "ledgerwise.agents.investigator_agent",
+    "ledgerwise.agents.action_executor",
+    "ledgerwise.streaming.simulator",
 ]
 
 
