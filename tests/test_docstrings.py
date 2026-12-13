@@ -29,6 +29,10 @@ MODULES = [
     "ledgerwise.routing.escalation_router",
     "ledgerwise.agents.investigator_agent",
     "ledgerwise.agents.action_executor",
+    "ledgerwise.agents.base_worker",
+    "ledgerwise.agents.analyst_worker",
+    "ledgerwise.agents.audit_worker",
+    "ledgerwise.agents.runtime",
     "ledgerwise.streaming.simulator",
 ]
 
