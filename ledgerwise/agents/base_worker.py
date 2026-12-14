@@ -26,9 +26,13 @@ Edge triggering
 Assignment 2's evaluator is level-triggered.  The worker calls
 ``LedgerState.trigger`` for every rule outcome, whether it fired or not, so a
 false outcome re-arms the rule and a true outcome fires only on the transition
-from armed to true.  ``trigger`` is an atomic test-and-set inside
-``LedgerState``, so even 16 threads that cross one threshold together create
-exactly one ``AuditEvent``.
+from armed to true.  Every trigger key is qualified by ``self.role.value``.
+Sliding-window aggregate rules (conditions containing a window function call)
+use ``"<role>:<rule>"`` so a sustained threshold breach fires once until reset;
+window-less per-record rules use ``"<role>:<rule>:<record_id>"`` so duplicate
+delivery of one record is suppressed while distinct violating records each
+fire.  ``trigger`` is an atomic test-and-set inside ``LedgerState``, so even
+16 threads that cross one threshold together create exactly one ``AuditEvent``.
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ from ledgerwise.agents.action_executor import ActionExecutor
 from ledgerwise.domain.ledger_state import LedgerState
 from ledgerwise.domain.records import ActionStatus, AuditEvent, ControlActionResult, Role, TelemetryRecord
 from ledgerwise.domain.window_store import WindowStore
-from ledgerwise.dsl.ast import ACTION_TYPES, Action, Policy, Stream
+from ledgerwise.dsl.ast import ACTION_TYPES, Action, FuncCall, Policy, Rule, Stream, iter_nodes
 from ledgerwise.dsl.evaluator import Evaluator, RuleOutcome
 
 _EVENT_ID_LOCK = threading.Lock()
@@ -391,7 +395,7 @@ class BaseAgentWorker(ABC):
             for outcome in self._evaluator.evaluate(self._policy, record.stream, record):
                 # Per-rule EvaluationError values remain non-fatal, as in the
                 # Assignment 2 evaluator: another rule may still fire.
-                if not self._ledger.trigger(outcome.rule.name, outcome.fired):
+                if not self._ledger.trigger(self._trigger_key(record, outcome.rule), outcome.fired):
                     continue
 
                 event = self._event_for(record, outcome)
@@ -427,6 +431,9 @@ class BaseAgentWorker(ABC):
     def run(self, inbox: Queue[Any], sentinel: object) -> int:
         """Consumes records from one queue until the sentinel arrives.
 
+        This is a standalone helper for running a worker on a caller-owned
+        queue; ``LedgerwiseRuntime`` does not call it (its consumer threads
+        use ``process_record`` through the runtime's acknowledgement path).
         A failing record is isolated and recorded in ``failures``: its
         exception is not allowed to end the loop or affect another worker.
         Since ``queue.Queue.get`` is FIFO, every record queued before the
@@ -578,6 +585,13 @@ class BaseAgentWorker(ABC):
             return
         with self._failure_lock:
             self._failures.extend(failures)
+
+    def _trigger_key(self, record: TelemetryRecord, rule: Rule) -> str:
+        """Returns the role-qualified edge-trigger key for one rule on a record."""
+        key = f"{self.role.value}:{rule.name}"
+        if not any(isinstance(node, FuncCall) for node in iter_nodes(rule.condition)):
+            return f"{key}:{record.record_id}"
+        return key
 
     def _event_for(self, record: TelemetryRecord, outcome: RuleOutcome) -> AuditEvent:
         return AuditEvent.from_outcome(_new_event_id(self._event_prefix), self.role, outcome, record)

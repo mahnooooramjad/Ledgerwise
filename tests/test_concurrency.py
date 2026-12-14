@@ -122,7 +122,7 @@ from ledgerwise.agents.investigator_agent import (
 from ledgerwise.domain.ledger_state import LedgerState
 from ledgerwise.domain.records import ActionStatus, AuditEvent, Role, TelemetryRecord
 from ledgerwise.domain.window_store import WindowStore
-from ledgerwise.dsl.ast import SimpleAction, Stream, TargetedAction, Verb
+from ledgerwise.dsl.ast import FuncCall, SimpleAction, Stream, TargetedAction, Verb, iter_nodes
 from ledgerwise.dsl.evaluator import Evaluator
 from ledgerwise.dsl.parser import parse_policy
 from ledgerwise.streaming.simulator import StreamSimulator
@@ -542,7 +542,32 @@ def test_edge_trigger_rearms_after_a_false_record_and_fires_again() -> None:
         ("large_txn",),
     ]
     assert [event.record_id for event in ledger.events()] == [loud.record_id, loud_again.record_id]
-    assert ledger.is_armed("large_txn") is False
+    assert ledger.is_armed("audit:large_txn:PAY-LOUD-2") is False
+
+
+def test_distinct_consecutive_violating_records_both_fire_and_duplicate_is_suppressed() -> None:
+    api = stage_4a()
+    store, ledger, executor = components()
+    worker = make_worker(api, "audit", store, ledger, executor)
+    first = payment_record("PAY-BIG-1", amount=60000.0)
+    second = payment_record("PAY-BIG-2", timedelta(minutes=1), amount=70000.0)
+
+    first_outcome = worker.process_record(first)
+    second_outcome = worker.process_record(second)
+    duplicate_outcome = worker.process_record(first)
+
+    assert [event.record_id for event in first_outcome.events] == ["PAY-BIG-1"]
+    assert [event.record_id for event in second_outcome.events] == ["PAY-BIG-2"]
+    assert duplicate_outcome.events == ()
+    assert [event.record_id for event in ledger.events()] == ["PAY-BIG-1", "PAY-BIG-2"]
+    assert len({event.event_id for event in ledger.events()}) == 2
+    assert executor.is_held("PAY-BIG-1") is True
+    assert executor.is_held("PAY-BIG-2") is True
+    assert len(executor.escalations()) == 2
+    for event in ledger.events():
+        assert event.rule_name == "large_txn"
+        assert ledger.pending_actions(event.event_id) == ()
+    ledger._check_rep()
 
 
 def test_delivering_one_record_twice_creates_one_event() -> None:
@@ -670,8 +695,24 @@ def test_high_volume_stress_keeps_reps_valid_and_loses_nothing() -> None:
     runtime.ledger._check_rep()
     runtime.executor._check_rep()
 
+    window_rules = {
+        rule.name
+        for _, policy in POLICIES
+        for rule in policy.rules
+        if any(isinstance(node, FuncCall) for node in iter_nodes(rule.condition))
+    }
+    per_record_rules = set(ALL_RULES) - window_rules
     counts = Counter(event.rule_name for event in runtime.ledger.events())
-    assert counts == Counter({rule: REPETITIONS for rule in ALL_RULES})
+    # Every replay has one violating record for each per-record scenario, so
+    # each per-record rule fires once per replay; aggregate rules edge-trigger
+    # once per replay until their window condition resets.
+    assert {rule: counts[rule] for rule in per_record_rules} == {
+        rule: REPETITIONS for rule in per_record_rules
+    }
+    assert {rule: counts[rule] for rule in window_rules} == {
+        rule: REPETITIONS for rule in window_rules
+    }
+    assert set(counts) == set(ALL_RULES)
     assert len({event.event_id for event in runtime.ledger.events()}) == REPETITIONS * len(ALL_RULES)
     for event in runtime.ledger.events():
         assert runtime.ledger.pending_actions(event.event_id) == ()
@@ -1000,8 +1041,9 @@ def test_hardening_two_runtimes_cannot_share_one_ledger() -> None:
         api.runtime.LedgerwiseRuntime(simulator=StreamSimulator(START), ledger=ledger)
 
     assert first.run(()) == 0
-    with pytest.raises(api.runtime.LedgerOwnershipError):
-        api.runtime.LedgerwiseRuntime(simulator=StreamSimulator(START), ledger=ledger)
+    second = api.runtime.LedgerwiseRuntime(simulator=StreamSimulator(START), ledger=ledger)
+    assert second.ledger is ledger
+    assert second.run(()) == 0
 
 
 def test_hardening_concurrent_runtime_construction_has_one_ledger_owner() -> None:
@@ -1081,6 +1123,41 @@ def test_hardening_runtime_reports_conflicting_duplicate_as_ingestion_failure() 
     assert runtime.processed == 2 and runtime.succeeded == 1 and runtime.failed == 1
     assert len(store) == 1 and store.records(Stream.PAYMENTS)[0] == first
     assert ledger.events() == ()
+
+def test_hardening_submit_timeout_poisons_the_runtime() -> None:
+    api = stage_4a()
+    store, ledger, executor = components()
+    runtime = api.runtime.LedgerwiseRuntime(
+        simulator=StreamSimulator(START),
+        window_store=store,
+        ledger=ledger,
+        executor=executor,
+        ack_timeout=0.05,
+    )
+    analyst = runtime.workers[0]
+    original = analyst.process_record
+    release = threading.Event()
+
+    def slow(record: TelemetryRecord):
+        release.wait(timeout=5)
+        return original(record)
+
+    analyst.process_record = slow  # type: ignore[method-assign]
+    runtime.start()
+    try:
+        with pytest.raises(RuntimeError, match="acknowledge"):
+            runtime.submit(payment_record("PAY-TIMEOUT", amount=100.0))
+        with pytest.raises(RuntimeError):
+            runtime.submit(payment_record("PAY-AFTER-TIMEOUT", timedelta(minutes=1), amount=200.0))
+        (failure,) = runtime.failures
+        assert failure.category is api.base.FailureCategory.WORKER
+        assert failure.record_id == "PAY-TIMEOUT"
+        assert "acknowledge" in failure.message
+    finally:
+        release.set()
+        runtime.stop()
+    assert runtime.join(timeout=5) is True
+
 
 def test_hardening_successful_run_reports_every_record_succeeded() -> None:
     api = stage_4a()

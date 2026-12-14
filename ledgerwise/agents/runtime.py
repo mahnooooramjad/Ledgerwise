@@ -39,9 +39,10 @@ Ledger ownership
 A LedgerState is owned by at most one live LedgerwiseRuntime.  Two runtimes
 sharing a ledger would share edge-trigger state and could generate competing
 event streams, so construction of a second owner raises LedgerOwnershipError.
-Ownership lasts for the runtime object's lifetime; it is released only when the
-runtime is garbage-collected.  Event ids are also process-wide unique, so a
-later runtime cannot collide with an older runtime's event ids accidentally.
+Ownership lasts until a clean ``join()``/``run()`` completes (every worker
+thread has stopped) or the runtime is garbage-collected.  Event ids are also
+process-wide unique, so a later runtime cannot collide with an older runtime's
+event ids accidentally.
 """
 
 from __future__ import annotations
@@ -100,12 +101,21 @@ def _claim_ledger(ledger: LedgerState, runtime: LedgerwiseRuntime) -> None:
         _LEDGER_OWNERS[ledger] = weakref.ref(runtime)
 
 
+def _release_ledger(ledger: LedgerState, runtime: LedgerwiseRuntime) -> None:
+    """Releases one ledger if it is still owned by ``runtime``."""
+    with _LEDGER_OWNERS_LOCK:
+        reference = _LEDGER_OWNERS.get(ledger)
+        if reference is not None and reference() is runtime:
+            del _LEDGER_OWNERS[ledger]
+
+
 class LedgerOwnershipError(RuntimeError):
     """A live runtime already owns the supplied LedgerState.
 
     Requires: ``ledger`` is a LedgerState and ``owner`` is the live
         LedgerwiseRuntime already using it.
-    Effects: creates the exception; keeps both objects for diagnosis.
+    Effects: creates the exception; keeps ``ledger`` and a weak reference to
+        ``owner`` for diagnosis, without keeping the owning runtime alive.
     Returns: a RuntimeError subclass for ownership conflicts.
     Raises: nothing.
     """
@@ -113,7 +123,15 @@ class LedgerOwnershipError(RuntimeError):
     def __init__(self, ledger: LedgerState, owner: LedgerwiseRuntime) -> None:
         super().__init__("the ledger is already owned by another live LedgerwiseRuntime")
         self.ledger = ledger
-        self.owner = owner
+        self._owner_ref = weakref.ref(owner)
+
+    @property
+    def owner(self) -> LedgerwiseRuntime | None:
+        """Requires: nothing.
+        Returns: the live owning runtime, or None if it has been collected.
+        Raises: nothing.
+        """
+        return self._owner_ref()
 
 
 class RuntimeProcessingError(RuntimeError):
@@ -437,7 +455,10 @@ class LedgerwiseRuntime:
         Returns: a MappingProxyType with ``processed``, ``succeeded``,
             ``failed`` (ints), ``events`` (tuple of AuditEvent), ``records``
             (tuple of every retained TelemetryRecord, oldest first) and
-            ``failures`` (tuple of WorkerFailure).
+            ``failures`` (tuple of WorkerFailure).  Counters are read under
+            the state lock before events and records are read, so counters
+            and events may be observed at adjacent moments rather than one
+            single atomic instant.
         Raises: AssertionError only if a shared ADT's rep is corrupted.
         """
         with self._state_lock:
@@ -507,7 +528,9 @@ class LedgerwiseRuntime:
         Returns: the immutable RecordReport for this record.
         Raises: TypeError if ``record`` is not a TelemetryRecord;
             RuntimeError if not started, already stopped, or the workers do
-            not acknowledge within ``ack_timeout`` seconds.
+            not acknowledge within ``ack_timeout`` seconds.  After a timeout
+            the runtime is permanently stopped/poisoned and cannot accept any
+            further submissions.
         """
         if not isinstance(record, TelemetryRecord):
             raise TypeError(f"expected a TelemetryRecord, got {type(record).__name__}")
@@ -522,9 +545,26 @@ class LedgerwiseRuntime:
                 for inbox in self._inboxes:
                     inbox.put(_WorkItem(record, arrival))
             if not arrival.wait(self._ack_timeout):
-                raise RuntimeError(
-                    f"workers did not acknowledge record {record.record_id!r} within {self._ack_timeout:g}s"
+                message = (
+                    f"workers did not acknowledge record {record.record_id!r} "
+                    f"within {self._ack_timeout:g}s"
                 )
+                failure = WorkerFailure(
+                    FailureCategory.WORKER,
+                    self._workers[0].role,
+                    record.record_id,
+                    "TimeoutError",
+                    message,
+                )
+                with self._state_lock:
+                    was_stopped = self._stopped
+                    self._stopped = True
+                    self._failures.append(failure)
+                    if not was_stopped and self._started:
+                        for inbox in self._inboxes:
+                            inbox.put(self._sentinel)
+                    self._check_rep()
+                raise RuntimeError(message)
 
             outcomes = arrival.outcomes()
             failures = arrival.failures() + tuple(
@@ -577,12 +617,17 @@ class LedgerwiseRuntime:
         with self._state_lock:
             self._check_rep()
             threads = tuple(self._threads)
+            started = self._started
+            stopped_flag = self._stopped
         deadline = None if timeout is None else time.monotonic() + float(timeout)
         for thread in threads:
             remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
             thread.join(remaining)
+        stopped = all(not thread.is_alive() for thread in threads)
+        if stopped and (started or stopped_flag):
+            _release_ledger(self._ledger, self)
         self._check_rep()
-        return all(not thread.is_alive() for thread in threads)
+        return stopped
 
     def run(self, records: Iterable[TelemetryRecord] | None = None) -> int:
         """Starts, replays a batch to completion, stops and waits for workers.
@@ -699,7 +744,7 @@ class LedgerwiseRuntime:
                 failure: WorkerFailure | None = None
                 try:
                     outcome = worker.process_record(item.record)
-                except BaseException as exc:  # a bad event must not kill the peer
+                except Exception as exc:  # isolate failures without swallowing process exits
                     category = (
                         FailureCategory.INGESTION
                         if isinstance(exc, ConflictingRecordError)
