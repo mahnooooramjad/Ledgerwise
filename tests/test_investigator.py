@@ -561,7 +561,8 @@ class TestActionExecutor:
         executor, _, results = run(event)
         (order,) = executor.purchase_orders()
         assert isinstance(order, PurchaseOrder) and order.quantity == 200
-        assert order.sku == event.context["sku"] and order.event_id == event.event_id
+        # stock schema has no sku; executor falls back to record_id.
+        assert order.sku == event.record_id and order.event_id == event.event_id
         assert [r.status for r in results] == [ActionStatus.EXECUTED] * 2
 
     def test_suspend_flips_the_process_flag_once(self) -> None:
