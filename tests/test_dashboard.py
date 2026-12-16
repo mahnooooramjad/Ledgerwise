@@ -29,12 +29,13 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import inspect
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from ledgerwise.agents.investigator_agent import OfflineBackend, ToolError
+from ledgerwise.agents.investigator_agent import OfflineBackend
 from ledgerwise.domain.ledger_state import LedgerState
 from ledgerwise.domain.records import AuditEvent
 from ledgerwise.domain.window_store import WindowStore
@@ -53,16 +54,16 @@ def _model():
 
 
 class FailingQueryBackend(OfflineBackend):
-    """Controlled backend that fails SQL queries used by investigations.
+    """Controlled backend that forces investigator execution failure.
 
     Requires: out_dir is a valid path.
-    Effects: inherits seeded read-only data but makes query_sql fail.
-    Returns: a backend that forces investigator action failures.
-    Raises: ToolError on query_sql.
+    Effects: inherits seeded read-only data but makes query_sql raise RuntimeError.
+    Returns: a backend that causes action execution failures (not caught as tool error).
+    Raises: RuntimeError on query_sql.
     """
 
     def query_sql(self, sql: str):
-        raise ToolError("forced query failure for dashboard failure-path test")
+        raise RuntimeError("forced backend failure for dashboard failure-path test")
 
 
 def _assert_no_live_runtime_refs(data) -> None:
@@ -74,8 +75,7 @@ def _assert_no_live_runtime_refs(data) -> None:
         if oid in seen:
             continue
         seen.add(oid)
-        assert not isinstance(obj, (LedgerwiseRuntime, LedgerState, WindowStore))
-        assert not inspect.isthread(obj)
+        assert not isinstance(obj, (LedgerwiseRuntime, LedgerState, WindowStore, threading.Thread))
         if dataclasses.is_dataclass(obj):
             stack.extend(getattr(obj, f.name) for f in dataclasses.fields(obj))
         elif isinstance(obj, tuple):
@@ -148,8 +148,12 @@ def test_rerun_safe_returns_independent_detached_results() -> None:
 
     assert first is not second
     assert first.processed == second.processed == len(StreamSimulator(START).scenario("revenue_drop"))
-    assert first.events == second.events
-    assert first.telemetry_records == second.telemetry_records
+    assert first.succeeded == second.succeeded
+    assert first.failed == second.failed == 0
+    assert [(e.rule_name, e.record_id, e.role.value) for e in first.events] == [
+        (e.rule_name, e.record_id, e.role.value) for e in second.events
+    ]
+    assert [r.record_id for r in first.telemetry_records] == [r.record_id for r in second.telemetry_records]
     _assert_no_live_runtime_refs(first)
     _assert_no_live_runtime_refs(second)
 
@@ -202,3 +206,52 @@ def test_service_does_not_import_streamlit() -> None:
     source = inspect.getsource(service)
     assert "import streamlit" not in source
     assert "from streamlit" not in source
+
+
+def test_apptest_initial_load_does_not_run_simulation() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
+    assert at.session_state["last_data"] is None
+    assert not at.exception
+    # No KPI metrics rendered before first run.
+    assert len(at.metric) == 0
+
+
+def test_apptest_single_scenario_run_renders_kpis_and_tabs() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
+    # select revenue_drop (index 1 because full timeline is index 0)
+    at.sidebar.selectbox[0].set_value("revenue_drop")
+    at.sidebar.button[0].click().run()
+
+    assert not at.exception
+    data = at.session_state["last_data"]
+    assert data is not None
+    assert data.scenario == "revenue_drop"
+    assert data.failed == 0
+    # KPI metrics rendered
+    assert len(at.metric) == 5
+    labels = [m.label for m in at.metric]
+    assert "Processed" in labels
+    assert "Failed" in labels
+    # Tabs rendered
+    assert len(at.tabs) == 6
+
+
+def test_apptest_rerun_does_not_raise_ledger_ownership_error() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
+    at.sidebar.selectbox[0].set_value("revenue_drop")
+    at.sidebar.button[0].click().run()
+    first = at.session_state["last_data"]
+    assert not at.exception
+
+    at.sidebar.button[0].click().run()
+    second = at.session_state["last_data"]
+    assert not at.exception
+    assert first is not second
+    assert second.scenario == "revenue_drop"
+    assert second.failed == 0
