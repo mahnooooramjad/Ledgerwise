@@ -703,6 +703,10 @@ class TestStreamSimulator:
         for record in StreamSimulator(START).records():
             assert STREAM_SCHEMAS[record.stream] <= set(record), record.record_id
 
+    def test_every_record_matches_exact_stream_schema(self) -> None:
+        for record in StreamSimulator(START).records():
+            assert set(record.fields) == set(STREAM_SCHEMAS[record.stream]), record.record_id
+
     @pytest.mark.parametrize("rule", sorted(SCENARIOS))
     def test_each_scenario_fires_its_rule_once_on_its_last_record(self, rule: str) -> None:
         records = StreamSimulator(START).scenario(rule)
