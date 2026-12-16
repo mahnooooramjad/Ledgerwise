@@ -286,6 +286,14 @@ class TestAnalyze:
         assert {"count", "mean", "std", "min", "max"} <= set(result.column("statistic"))
         assert all(isinstance(v, float) for v in result.column("refund_rate"))
 
+    def test_describe_text_column_returns_summary_not_tool_error(self, backend: OfflineBackend) -> None:
+        result = backend.analyze(AnalysisRequest("inventory_stock", "describe", column="warehouse"))
+        assert result.columns == ("statistic", "warehouse")
+        stats = {stat: value for stat, value in result.rows}
+        assert stats["count"] == 6
+        assert stats["unique"] == 3
+        assert stats["top"] in {"lahore", "karachi", "islamabad"}
+
     @pytest.mark.parametrize(
         "kwargs",
         [
