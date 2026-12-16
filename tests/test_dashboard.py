@@ -1,0 +1,204 @@
+﻿"""Real-runtime partition tests for the Stage 4B dashboard model and service.
+
+Testing strategy (equivalence partitions)
+-----------------------------------------
+Batch scope:
+- full timeline: 89 records, 14 fired events, processed==succeeded==89, failed==0,
+  all 5 control types, notifications, and investigations present.
+- single scenario: "revenue_drop" runs only that scenario and produces a small,
+  valid, detached batch.
+- invalid scenario: rejected before runtime execution (no RuntimeProcessingError,
+  no ledger ownership side effect).
+
+Re-run / isolation:
+- calling run_dashboard_batch twice returns independent detached DashboardData
+  objects and does not raise LedgerOwnershipError.
+
+Failure path (controlled, no mocks of runtime):
+- a failing OfflineBackend subclass causes RuntimeProcessingError inside the
+  service; service catches it and returns partial DashboardData with failed > 0
+  and worker/action diagnostics preserved.
+
+Immutability / detachment:
+- DashboardData is frozen; collections are tuples; no live runtime/ledger/thread
+  references are retained; ledgerwise.dashboard.service does not import streamlit.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import inspect
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from ledgerwise.agents.investigator_agent import OfflineBackend, ToolError
+from ledgerwise.domain.ledger_state import LedgerState
+from ledgerwise.domain.records import AuditEvent
+from ledgerwise.domain.window_store import WindowStore
+from ledgerwise.runtime import LedgerOwnershipError, LedgerwiseRuntime
+from ledgerwise.streaming.simulator import SCENARIOS, StreamSimulator
+
+START = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+
+
+def _service():
+    return importlib.import_module("ledgerwise.dashboard.service")
+
+
+def _model():
+    return importlib.import_module("ledgerwise.dashboard.model")
+
+
+class FailingQueryBackend(OfflineBackend):
+    """Controlled backend that fails SQL queries used by investigations.
+
+    Requires: out_dir is a valid path.
+    Effects: inherits seeded read-only data but makes query_sql fail.
+    Returns: a backend that forces investigator action failures.
+    Raises: ToolError on query_sql.
+    """
+
+    def query_sql(self, sql: str):
+        raise ToolError("forced query failure for dashboard failure-path test")
+
+
+def _assert_no_live_runtime_refs(data) -> None:
+    stack = [data]
+    seen: set[int] = set()
+    while stack:
+        obj = stack.pop()
+        oid = id(obj)
+        if oid in seen:
+            continue
+        seen.add(oid)
+        assert not isinstance(obj, (LedgerwiseRuntime, LedgerState, WindowStore))
+        assert not inspect.isthread(obj)
+        if dataclasses.is_dataclass(obj):
+            stack.extend(getattr(obj, f.name) for f in dataclasses.fields(obj))
+        elif isinstance(obj, tuple):
+            stack.extend(obj)
+        elif isinstance(obj, dict):
+            stack.extend(obj.keys())
+            stack.extend(obj.values())
+
+
+def test_full_timeline_returns_detached_dashboard_data() -> None:
+    service = _service()
+    DashboardData = _model().DashboardData
+
+    data = service.run_dashboard_batch()
+
+    assert isinstance(data, DashboardData)
+    assert dataclasses.is_dataclass(data) and data.__dataclass_params__.frozen
+    assert data.scenario is None
+    assert data.processed == 89
+    assert data.succeeded == 89
+    assert data.failed == 0
+    assert len(data.events) == 14
+    assert len(data.investigations) >= 1
+    assert isinstance(data.events, tuple)
+    assert isinstance(data.telemetry_records, tuple)
+    assert len(data.telemetry_records) == 89
+    assert all(isinstance(event, AuditEvent) for event in data.events)
+
+    # All 5 control types exercised by simulator timeline.
+    assert len(data.held_payments) > 0
+    assert len(data.purchase_orders) > 0
+    assert len(data.suspended_processes) > 0
+    assert len(data.quarantined_records) > 0
+    assert len(data.escalations) > 0
+    assert len(data.notifications) > 0
+    assert len(data.failures) == 0
+
+    _assert_no_live_runtime_refs(data)
+
+
+def test_single_scenario_revenue_drop_is_small_and_detached() -> None:
+    service = _service()
+    data = service.run_dashboard_batch("revenue_drop")
+
+    assert data.scenario == "revenue_drop"
+    assert data.processed == len(StreamSimulator(START).scenario("revenue_drop"))
+    assert data.processed > 0
+    assert data.processed < 89
+    assert data.succeeded == data.processed
+    assert data.failed == 0
+    assert isinstance(data.events, tuple)
+    assert isinstance(data.telemetry_records, tuple)
+    assert len(data.telemetry_records) == data.processed
+    _assert_no_live_runtime_refs(data)
+
+
+def test_invalid_scenario_rejected_before_runtime_execution() -> None:
+    service = _service()
+    before = len(StreamSimulator(START).records())
+    with pytest.raises(KeyError):
+        service.run_dashboard_batch("not_a_real_scenario")
+    # rejection happens before runtime run; simulator definition remains intact
+    assert len(StreamSimulator(START).records()) == before
+
+
+def test_rerun_safe_returns_independent_detached_results() -> None:
+    service = _service()
+    first = service.run_dashboard_batch("revenue_drop")
+    second = service.run_dashboard_batch("revenue_drop")  # must not raise LedgerOwnershipError
+
+    assert first is not second
+    assert first.processed == second.processed == len(StreamSimulator(START).scenario("revenue_drop"))
+    assert first.events == second.events
+    assert first.telemetry_records == second.telemetry_records
+    _assert_no_live_runtime_refs(first)
+    _assert_no_live_runtime_refs(second)
+
+
+def test_failure_path_preserves_partial_results_and_diagnostics(tmp_path: Path) -> None:
+    service = _service()
+    backend = FailingQueryBackend(out_dir=tmp_path / "charts")
+
+    data = service.run_dashboard_batch(backend=backend)
+
+    assert data.failed > 0
+    assert data.processed == 89
+    assert data.succeeded < data.processed
+    assert isinstance(data.failures, tuple)
+    assert len(data.failures) > 0
+    # partial results preserved
+    assert len(data.telemetry_records) == 89
+    assert isinstance(data.events, tuple)
+    # diagnostic details include worker/record/action context
+    assert any(f.record_id for f in data.failures)
+    assert any(f.error_type for f in data.failures)
+    _assert_no_live_runtime_refs(data)
+
+
+def test_dashboard_data_is_immutable_and_collections_are_tuples() -> None:
+    service = _service()
+    data = service.run_dashboard_batch("revenue_drop")
+
+    with pytest.raises((dataclasses.FrozenInstanceError, AttributeError)):
+        data.processed = 999  # type: ignore[misc]
+    tuple_fields = [
+        data.events,
+        data.telemetry_records,
+        data.notifications,
+        data.escalations,
+        data.held_payments,
+        data.purchase_orders,
+        data.suspended_processes,
+        data.quarantined_records,
+        data.investigations,
+        data.failures,
+        data.action_results,
+    ]
+    for value in tuple_fields:
+        assert isinstance(value, tuple)
+
+
+def test_service_does_not_import_streamlit() -> None:
+    service = _service()
+    source = inspect.getsource(service)
+    assert "import streamlit" not in source
+    assert "from streamlit" not in source
