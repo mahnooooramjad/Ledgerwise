@@ -9,7 +9,8 @@ dependencies = ["antlr4-python3-runtime==4.13.2"]
 testpaths = ["tests"]
 pythonpath = ["."]
 norecursedirs = ["refs", ".venv", "dist", ".git", "*.egg-info"]
-addopts = "-q"
+addopts = "-q -m 'not live'"
+markers = ["live: calls the real OpenAI API; run with -m live and OPENAI_API_KEY set"]
 
 [tool.coverage.run]
 source = ["ledgerwise"]
