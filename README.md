@@ -30,6 +30,27 @@ python3.12 -m venv .venv
 .venv/bin/python -m ledgerwise.demo
 ```
 
+## LLM investigator (optional)
+
+When a rule asks for `DRILLDOWN` or `EXPLAIN`, the investigator agent runs a bounded tool loop. By default an offline, deterministic planner picks the tools, so the tests and the demo need no network. `LLMInvestigatorModel` ([`ledgerwise/agents/llm_model.py`](ledgerwise/agents/llm_model.py)) plugs an OpenAI model into the same loop:
+
+- The LLM chooses among the same five read-only tools, defined as strict JSON schemas. It only ever produces tool arguments, never code.
+- Its final answer is a structured `Narrative` ([`ledgerwise/agents/narrative.py`](ledgerwise/agents/narrative.py)): a summary, each root cause with an explanation, recommended actions, a confidence level, and optionally a suggested LedgerPolicy rule.
+- Every LLM-written rule goes through our own parser and validator (`check_rule_text`). `suggest_rule` turns plain English into a rule and feeds the validator's issues back for at most a few repairs. A suggestion is a draft for a person to review; nothing is added to a running policy.
+- If the API is unreachable, refuses, or answers in the wrong shape, the offline planner finishes that investigation and the narrative records why. An outage never fails an audit action.
+- The LLM never decides whether a rule fires.
+
+The key is read from the environment only. Never put it in a file in this repository (`.env` is git-ignored).
+
+```powershell
+$env:OPENAI_API_KEY = "sk-..."            # this terminal only; or: setx OPENAI_API_KEY "sk-..."
+$env:LEDGERWISE_LLM_MODEL = "gpt-4o-mini" # optional
+.\.venv\Scripts\python -m ledgerwise.llm_demo --scenario margin_squeeze
+.\.venv\Scripts\python -m ledgerwise.llm_demo --suggest "hold any weekend payment over 80000"
+.\.venv\Scripts\python -m ledgerwise.llm_demo --offline   # no key needed
+.\.venv\Scripts\python -m pytest -m live                  # the one test that calls OpenAI
+```
+
 ## What to look at first
 
 1. [`ledgerwise/dsl/LedgerPolicy.g4`](ledgerwise/dsl/LedgerPolicy.g4): the grammar, with every design decision explained in its header.
@@ -137,7 +158,12 @@ ledgerwise/
     validator.py         semantic checks and STREAM_SCHEMAS
     evaluator.py         recursive evaluator (semantics) and WindowFunctions protocol
     tree.py              ASCII rendering of ASTs
+  agents/
+    investigator_agent.py  bounded tool loop, offline backend, PlannerModel
+    llm_model.py           LLMInvestigatorModel (OpenAI), suggest_rule
+    narrative.py           Narrative, RuleSuggestion, check_rule_text
   demo.py                python -m ledgerwise.demo
+  llm_demo.py            python -m ledgerwise.llm_demo (LLM investigations, rule suggestions)
 policies/                analyst, audit, demo, broken, invalid_semantics
 tests/                   pytest suites; each file lists its partitions at the top
 scripts/                 gen.ps1 / gen.sh (regenerate parser), report_inputs.py, make_submission.py

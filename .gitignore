@@ -22,3 +22,8 @@ refs/
 
 # Charts written by the investigator agent
 out/
+
+# Secrets: API keys live in the environment, never in the repository
+.env
+.env.*
+*.key

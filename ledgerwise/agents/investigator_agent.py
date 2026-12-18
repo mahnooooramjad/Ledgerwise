@@ -49,6 +49,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
+from ledgerwise.agents.narrative import Narrative  # noqa: E402
 from ledgerwise.domain.records import AuditEvent  # noqa: E402
 from ledgerwise.dsl.ast import Action, SimpleAction, Stream, TargetedAction, Verb  # noqa: E402
 from ledgerwise.routing.escalation_router import (  # noqa: E402
@@ -772,7 +773,11 @@ class ToolCall:
 class ModelTurn:
     """One model reply: tool calls to run, or (with none) a final answer.
 
-    Requires: tool_calls is a tuple of ToolCall; text is a str.
+    A final answer may carry a structured ``narrative`` (the LLM model's
+    write-up); the deterministic models leave it None.
+
+    Requires: tool_calls is a tuple of ToolCall; text is a str; narrative is
+        None or a Narrative.
     Effects: none.
     Returns: a new, immutable ModelTurn.
     Raises: TypeError if a field has the wrong type.
@@ -780,12 +785,15 @@ class ModelTurn:
 
     tool_calls: tuple[ToolCall, ...] = ()
     text: str = ""
+    narrative: Narrative | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.tool_calls, tuple) or not all(isinstance(c, ToolCall) for c in self.tool_calls):
             raise TypeError("tool_calls must be a tuple of ToolCall")
         if not isinstance(self.text, str):
             raise TypeError("text must be a str")
+        if self.narrative is not None and not isinstance(self.narrative, Narrative):
+            raise TypeError("narrative must be None or a Narrative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -835,6 +843,8 @@ class InvestigationReport:
     ``root_causes`` and ``trace`` come from the last successful
     trace_root_causes call (empty / None if there was none); ``documents``
     and ``charts`` collect every successful search and chart.
+    ``narrative`` is the final turn's structured write-up, or None when the
+    model gave plain text only (the offline planner does).
 
     Requires: rounds_used >= 0; every sequence is a tuple.
     Effects: none.
@@ -854,6 +864,7 @@ class InvestigationReport:
     summary: str
     rounds_used: int
     wrapped_up: bool
+    narrative: Narrative | None = None
 
 
 class InvestigatorModel(Protocol):
@@ -1083,6 +1094,7 @@ class InvestigatorAgent:
             summary=summary,
             rounds_used=rounds,
             wrapped_up=wrap_up,
+            narrative=turn.narrative,
         )
 
     def _exchange(self, round_number: int, call: ToolCall) -> ToolExchange:
