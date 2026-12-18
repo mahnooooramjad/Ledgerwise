@@ -79,10 +79,20 @@ ANALYST-000001  margin_squeeze: DRILLDOWN gross_margin
     | END
   tool rounds: 2, charts: (none)
 ```
-**API down (fallback):** `written by: planner (confidence medium)` plus
-`fallback: gpt-4o-mini unavailable, offline planner used: APIConnectionError: ...`, with the planner's root causes `stockout_days`, `raw_cotton_price`.
+Check: `written by:` names the model, each cause has an explanation, and the suggested rule carries our parser's verdict (VALID or REJECTED).
 
-**Rule suggestion, repaired on the second attempt** (the first draft used a metric `weekend` that payments records don't have):
+**API down or bad key at run time (fallback).** The investigation still completes, using the offline planner:
+```
+ANALYST-000001  margin_squeeze: DRILLDOWN gross_margin
+  summary: DRILLDOWN gross_margin for rule margin_squeeze: root causes stockout_days (+300.0%), raw_cotton_price (+30.0%). Procedure: Gross Margin Review. Chart: out\charts\gross_margin_root_causes.png.
+  written by: planner (confidence medium)
+  fallback: gpt-4o-mini unavailable, offline planner used: APIConnectionError: Connection error.
+  cause stockout_days: traced through the metric dependency graph
+  cause raw_cotton_price: traced through the metric dependency graph
+  tool rounds: 3, charts: out\charts\gross_margin_root_causes.png
+```
+
+**Rule suggestion, repaired on the second attempt** (`--suggest "hold any weekend payment over 80000"`; the first draft used a metric `weekend` that payments records don't have):
 ```
 suggested rule (VALID, 2 attempt(s)):
   | RULE weekend_big_pay ON payments
@@ -90,7 +100,42 @@ suggested rule (VALID, 2 attempt(s)):
   |   THEN HOLD transaction
   | END
 ```
-A draft still rejected after the last attempt prints `REJECTED by LedgerPolicy` and each issue, e.g. `! line 2:26 rule weekend_big_pay: metric 'weekend' is not in the payments schema`.
+
+**Rule suggestion still invalid after the last attempt:**
+```
+suggested rule (REJECTED by LedgerPolicy, 1 attempt(s)):
+  | RULE weekend_big_pay ON payments
+  |   WHEN amount > 80000 AND weekend == 1
+  |   THEN HOLD transaction
+  | END
+  ! line 2:26 rule weekend_big_pay: metric 'weekend' is not in the payments schema
+```
+
+**No key set** (exit status 2):
+```
+set OPENAI_API_KEY to use the LLM investigator. Set it in your terminal (never in a file in this repo), or use --offline.
+```
+
+**Offline run** (`--offline`, full timeline, no key needed). This is real output:
+```
+========================================================================
+Investigations (offline planner; full timeline)
+========================================================================
+ANALYST-000004  revenue_drop: DRILLDOWN revenue
+  summary: DRILLDOWN revenue for rule revenue_drop: root cause stockout_days (+300.0%). Procedure: Gross Margin Review. Chart: out\charts\revenue_root_causes.png.
+  tool rounds: 3, charts: out\charts\revenue_root_causes.png
+
+ANALYST-000009  revenue_spike: EXPLAIN revenue
+  summary: EXPLAIN revenue for rule revenue_spike: root cause stockout_days (+300.0%). Procedure: Gross Margin Review. Chart: out\charts\revenue_root_causes.png.
+  tool rounds: 3, charts: out\charts\revenue_root_causes.png
+
+ANALYST-000011  margin_squeeze: DRILLDOWN gross_margin
+  summary: DRILLDOWN gross_margin for rule margin_squeeze: root causes stockout_days (+300.0%), raw_cotton_price (+30.0%). Procedure: Gross Margin Review. Chart: out\charts\gross_margin_root_causes.png.
+  tool rounds: 3, charts: out\charts\gross_margin_root_causes.png
+```
+The offline planner writes no narrative object, so these reports have no `written by` line.
+
+**`--offline` together with `--suggest`** (exit status 2): `--suggest needs the LLM; drop --offline.`
 
 ## 7. Rubric mapping (for the viva)
 
