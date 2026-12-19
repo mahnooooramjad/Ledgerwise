@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ledgerwise.agents.investigator_agent import InvestigatorAgent, OfflineBackend
+from ledgerwise.agents.investigator_agent import InvestigatorAgent, InvestigatorModel, OfflineBackend
 from ledgerwise.dashboard.model import DashboardData
 from ledgerwise.runtime import LedgerwiseRuntime, RuntimeProcessingError
 from ledgerwise.streaming.simulator import SCENARIOS, StreamSimulator
@@ -41,6 +41,7 @@ def run_dashboard_batch(
     scenario: str | None = None,
     *,
     backend: OfflineBackend | None = None,
+    model: InvestigatorModel | None = None,
     start: datetime = _DEFAULT_START,
     out_dir: Path | str = Path("out/charts"),
 ) -> DashboardData:
@@ -49,6 +50,7 @@ def run_dashboard_batch(
     Requires:
         - ``scenario`` is None or one of ``ledgerwise.streaming.simulator.SCENARIOS``.
         - ``backend`` is None or an ``OfflineBackend`` instance.
+        - ``model`` is None or an object with ``next_turn(task, transcript, wrap_up)``.
         - ``start`` is a timezone-aware datetime.
         - ``out_dir`` is a path-like location for investigator chart output.
     Effects:
@@ -71,7 +73,7 @@ def run_dashboard_batch(
     records = _selected_records(simulator, scenario)  # validates scenario before runtime creation
 
     investigator_backend = backend if backend is not None else OfflineBackend(out_dir=out_dir)
-    investigator = InvestigatorAgent(investigator_backend)
+    investigator = InvestigatorAgent(investigator_backend, model=model)
     runtime = LedgerwiseRuntime(simulator, investigator=investigator)
 
     try:

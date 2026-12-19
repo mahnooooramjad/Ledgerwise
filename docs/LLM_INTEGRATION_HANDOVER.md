@@ -54,8 +54,9 @@ $env:LEDGERWISE_LLM_MODEL = "gpt-4o-mini"   # optional; use a model your key can
 .\.venv\Scripts\python -m ledgerwise.llm_demo --scenario margin_squeeze
 .\.venv\Scripts\python -m ledgerwise.llm_demo --suggest "hold any weekend payment over 80000"
 .\.venv\Scripts\python -m ledgerwise.llm_demo --offline     # no key: offline planner
-.\.venv\Scripts\python -m pytest                            # 800 offline tests
+.\.venv\Scripts\python -m pytest                            # offline tests; live test deselected
 .\.venv\Scripts\python -m pytest -m live                    # the one real API call
+.\.venv\Scripts\python -m streamlit run app.py              # dashboard; sidebar picks planner or LLM
 ```
 
 Exit codes: `0` ok, `2` no key (or `--suggest` with `--offline`), `3` API unreachable during `--suggest`. The scenarios that start investigations are `revenue_drop`, `revenue_spike` and `margin_squeeze`.
@@ -148,6 +149,6 @@ The offline planner writes no narrative object, so these reports have no `writte
 
 ## 8. Open items
 
-1. **Dashboard (Stage 4B):** once Rabia's `feature/ui-and-bugfix-docs` is merged, add a `model=` parameter to `run_dashboard_batch`, and show `report.narrative` (causes, actions, rule verdict) plus a "Suggest a rule" box in `app.py`. `report.summary` already appears there with no change.
+1. **Dashboard (Stage 4B):** resolved. `run_dashboard_batch(..., model=...)` accepts an `InvestigatorModel`; `app.py` has an **Offline planner / LLM** sidebar choice, renders `report.narrative` (causes, actions, confidence, rule verdict) in the Investigations tab, and offers a **Suggest a rule** box checked by our validator. Without `OPENAI_API_KEY` the UI warns and falls back to the offline planner.
 2. **Model name:** `gpt-4o-mini` is the default. If the live test reports a model error, set `LEDGERWISE_LLM_MODEL`.
 3. **Secrets:** the key lives only in the environment. Never commit it; `.env` is git-ignored.

@@ -18,8 +18,9 @@ Constraints:
 
 ```mermaid
 flowchart LR
-    UI[app.py\nStreamlit read-only UI] -->|scenario selection| SVC[dashboard.service.run_dashboard_batch]
+    UI[app.py\nStreamlit read-only UI] -->|scenario + investigator choice| SVC[dashboard.service.run_dashboard_batch]
     SVC --> SIM[StreamSimulator]
+    LLM[LLMInvestigatorModel\noptional, key from env] --> INV
     SVC --> INV[InvestigatorAgent + OfflineBackend]
     SVC --> RT[LedgerwiseRuntime\nfresh per run]
     RT --> WS[WindowStore]
@@ -39,15 +40,15 @@ sequenceDiagram
     participant S as run_dashboard_batch
     participant R as LedgerwiseRuntime
     participant E as Executor/Ledger
-    U->>App: Select scenario + Run simulation
-    App->>S: run_dashboard_batch(scenario)
+    U->>App: Select scenario + investigator + Run simulation
+    App->>S: run_dashboard_batch(scenario, model=...)
     S->>S: create fresh StreamSimulator + Investigator + Runtime
     S->>R: run(selected records)
     R-->>S: processed count or RuntimeProcessingError
     S->>R: snapshot()/ledger/events()/results_for()/executor observers
     S->>S: copy into tuples + DashboardData (frozen)
-    S-->>App: DashboardData
-    App-->>U: Render KPIs/tabs (no live runtime stored)
+    S-->>App: DashboardData (reports may carry Narrative)
+    App-->>U: Render KPIs/tabs; narrative + checked rule verdict (no live runtime stored)
 ```
 
 ## 5. Implementation Steps
@@ -88,32 +89,34 @@ sequenceDiagram
 5. Open Investigations tab and render chart PNGs.
 6. Run single scenario `revenue_drop` and show smaller batch.
 7. (Optional) demonstrate controlled failure path via test evidence.
+8. With `OPENAI_API_KEY` set, choose **LLM** in the sidebar and run `margin_squeeze`; show `report.narrative` (causes, actions, confidence and any rule verdict).
+9. In the Investigations tab, use **Suggest a rule** and show that the draft is judged by our parser/validator, not trusted by the runtime.
 
 ## 7. Bug-Fix Log (reproduction-first)
 
-### Bug 1 - <title>
-- **Symptom:** 
-- **Root cause:** 
-- **Reproduction (failing test first):** 
-- **Minimal fix:** 
-- **Regression test:** 
-- **Files:** 
+### Bug 1 - `describe` crashed on a text column
+- **Symptom:** `OfflineBackend.analyze(AnalysisRequest("inventory_stock", "describe", column="warehouse"))` raised `ToolError: describe failed: could not convert string to float`.
+- **Root cause:** `OfflineBackend._run` called `.astype(float)` on the whole summary, including `unique`/`top` values that are strings.
+- **Reproduction (failing test first):** `test_describe_text_column_returns_summary_not_tool_error` (commit `d4b80d5`), run before the fix.
+- **Minimal fix:** stop coercing the whole frame; build the summary with pandas and convert only numeric statistics back to floats (commit `7a3748b`).
+- **Regression test:** `tests/test_investigator.py::TestAnalyze::test_describe_text_column_returns_summary_not_tool_error`.
+- **Files:** `ledgerwise/agents/investigator_agent.py`, `tests/test_investigator.py`.
 
-### Bug 2 - <title>
-- **Symptom:** 
-- **Root cause:** 
-- **Reproduction (failing test first):** 
-- **Minimal fix:** 
-- **Regression test:** 
-- **Files:** 
+### Bug 2 - simulator records did not match declared stream schemas
+- **Symptom:** `test_every_record_matches_exact_stream_schema` failed: sales records had extra `region`, stock records had extra `sku`, and approval records had extra `approver`.
+- **Root cause:** scenario helpers merged convenience fields that are not in `STREAM_SCHEMAS`; downstream tools and the executor saw undeclared metrics.
+- **Reproduction (failing test first):** `test_every_record_matches_exact_stream_schema` (commit `7b36ba9`), run before the fix.
+- **Minimal fix:** build each record from the declared schema fields only and let `ActionExecutor` fall back to `record_id` where `sku` is absent (commit `3a71e30`).
+- **Regression test:** `tests/test_investigator.py::TestStreamSimulator::test_every_record_matches_exact_stream_schema`.
+- **Files:** `ledgerwise/streaming/simulator.py`, `tests/test_investigator.py`.
 
-### Bug 3 - <title>
-- **Symptom:** 
-- **Root cause:** 
-- **Reproduction (failing test first):** 
-- **Minimal fix:** 
-- **Regression test:** 
-- **Files:** 
+### Bug 3 - whole-table `describe` silently dropped text columns
+- **Symptom:** `describe` over `sales_transactions` returned only numeric columns; `region` and `product` disappeared instead of showing `count`/`unique`/`top`.
+- **Root cause:** the fix for Bug 1 selected only numeric columns for a whole-table request, so non-numeric metrics were omitted.
+- **Reproduction (failing test first):** `test_describe_mixed_table_keeps_text_columns` (commit `9bd4cba`), run before the fix.
+- **Minimal fix:** use `describe(include="all")` and null out numeric-only statistics for text columns (commit `0faf600`).
+- **Regression test:** `tests/test_investigator.py::TestAnalyze::test_describe_mixed_table_keeps_text_columns`.
+- **Files:** `ledgerwise/agents/investigator_agent.py`, `tests/test_investigator.py`.
 
 ## 8. Viva Q&A (Stage 4B)
 - Q: Why not store `LedgerwiseRuntime` in `st.session_state`?
@@ -128,8 +131,10 @@ sequenceDiagram
   - A: Each batch creates a new `LedgerState`/runtime and discards it after collecting DTO; no ledger is reused across live runtimes.
 
 ## 9. Rubric / Status (honest)
-- Streamlit dashboard (read-only, detached): planned/implemented in this branch.
-- Real-runtime dashboard tests + AppTest: planned/implemented in this branch.
-- 3 reproduction-first bug fixes with logs: planned; to be completed with evidence.
-- Docs consolidation + README update: planned.
-- Stage 4A runtime/workers unchanged unless minimal verified bug fix required: enforced.
+- Streamlit dashboard (read-only, detached): implemented; sidebar chooses offline planner or optional LLM, and session state keeps only the scenario and detached data (the investigator choice is a local widget value).
+- Real-runtime dashboard tests + AppTest: implemented; `tests/test_dashboard.py` passes with no runtime mocks.
+- 3 reproduction-first bug fixes with logs: complete; see Section 7 with failing-test and fix commits.
+- Docs consolidation + README update: complete; single task-flow table and command list in `README.md`.
+- Optional LLM integration: complete; `run_dashboard_batch(model=...)`, `report.narrative` rendering and checked rule-suggestion box.
+- Full suite: `816 passed, 1 deselected` (the deselected test is the live OpenAI call).
+- Stage 4A runtime/workers unchanged unless minimal verified bug fix required: enforced; no Stage 4A files were modified.

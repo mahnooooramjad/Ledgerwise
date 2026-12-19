@@ -19,6 +19,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 .\.venv\Scripts\python -m pytest
 .\.venv\Scripts\python -m ledgerwise.demo
+.\.venv\Scripts\python -m streamlit run app.py   # local dashboard
 ```
 
 **Linux / macOS**
@@ -28,6 +29,7 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m pytest
 .venv/bin/python -m ledgerwise.demo
+.venv/bin/python -m streamlit run app.py   # local dashboard
 ```
 
 ## LLM investigator (optional)
@@ -51,6 +53,19 @@ $env:LEDGERWISE_LLM_MODEL = "gpt-4o-mini" # optional
 .\.venv\Scripts\python -m pytest -m live                  # the one test that calls OpenAI
 ```
 
+## Task flow (one path per task)
+
+| Task | Flow | Result |
+|---|---|---|
+| Check everything | `.\.venv\Scripts\python -m pytest -q` | All offline tests pass; the live API test is deselected. |
+| See the language work | `.\.venv\Scripts\python -m ledgerwise.demo` | ASTs, parser recovery, validation and rule triggering. |
+| See the site locally | `.\.venv\Scripts\python -m streamlit run app.py` | Sidebar scenario → **Run simulation** → KPIs and 6 tabs. Default uses the offline planner. |
+| Investigate with the LLM | Set `OPENAI_API_KEY`, pick **LLM** in the sidebar, run a scenario with `DRILLDOWN`/`EXPLAIN` | Investigations tab shows `narrative`: causes, actions, confidence and any checked rule. |
+| Suggest a rule | Investigations tab → **Suggest a rule** → type a request | Draft shown with our parser/validator verdict; never added to a policy. |
+| Check the live API once | `.\.venv\Scripts\python -m pytest -m live` | The single real OpenAI call, only when a key is set. |
+
+This is the simplified workflow: one command (or one sidebar action) per task, no separate build step, no Java, and no network unless you explicitly choose the LLM.
+
 ## What to look at first
 
 1. [`ledgerwise/dsl/LedgerPolicy.g4`](ledgerwise/dsl/LedgerPolicy.g4): the grammar, with every design decision explained in its header.
@@ -58,7 +73,7 @@ $env:LEDGERWISE_LLM_MODEL = "gpt-4o-mini" # optional
 3. [`policies/broken.policy`](policies/broken.policy): syntax errors; 2 reported, 3 of 5 rules recovered.
 4. [`policies/invalid_semantics.policy`](policies/invalid_semantics.policy): rules that parse but are semantically wrong; 3 issues reported.
 5. [`ledgerwise/demo.py`](ledgerwise/demo.py): run it to see the ASTs, error recovery, validation and the automatic trigger.
-6. [`tests/`](tests/): 297 tests, written before the code; each file lists its partitions at the top.
+6. [`tests/`](tests/): 816 offline tests (the live API test is deselected by default); each file lists its partitions at the top.
 
 ## The 14 rules
 

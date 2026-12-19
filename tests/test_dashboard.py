@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pytest
 
-from ledgerwise.agents.investigator_agent import OfflineBackend
+from ledgerwise.agents.investigator_agent import OfflineBackend, PlannerModel
 from ledgerwise.domain.ledger_state import LedgerState
 from ledgerwise.domain.records import AuditEvent
 from ledgerwise.domain.window_store import WindowStore
@@ -156,6 +156,17 @@ def test_rerun_safe_returns_independent_detached_results() -> None:
     assert [r.record_id for r in first.telemetry_records] == [r.record_id for r in second.telemetry_records]
     _assert_no_live_runtime_refs(first)
     _assert_no_live_runtime_refs(second)
+
+
+def test_service_accepts_an_explicit_investigator_model() -> None:
+    service = _service()
+
+    data = service.run_dashboard_batch("revenue_drop", model=PlannerModel())
+
+    assert data.scenario == "revenue_drop"
+    assert data.failed == 0
+    assert len(data.investigations) >= 1
+    _assert_no_live_runtime_refs(data)
 
 
 def test_failure_path_preserves_partial_results_and_diagnostics(tmp_path: Path) -> None:

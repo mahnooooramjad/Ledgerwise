@@ -11,10 +11,21 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from ledgerwise.agents.llm_model import (
+    LLMError,
+    LLMInvestigatorModel,
+    LLMSettings,
+    MissingApiKeyError,
+    OpenAIChatClient,
+    suggest_rule,
+)
+from ledgerwise.agents.narrative import Narrative
 from ledgerwise.dashboard.service import run_dashboard_batch
 from ledgerwise.streaming.simulator import SCENARIOS
 
 FULL_TIMELINE = "Full timeline (all 14 scenarios)"
+OFFLINE_INVESTIGATOR = "Offline planner"
+LLM_INVESTIGATOR = "LLM (needs OPENAI_API_KEY)"
 
 
 def _scenario_options() -> list[str]:
@@ -45,6 +56,92 @@ def _selected_scenario(option: str) -> str | None:
         - Never raises intentionally.
     """
     return None if option == FULL_TIMELINE else option
+
+
+def _investigator_model(mode: str):
+    """Creates the investigator model selected in the sidebar.
+
+    Requires:
+        - ``mode`` is ``OFFLINE_INVESTIGATOR`` or ``LLM_INVESTIGATOR``.
+    Effects:
+        - Reads ``OPENAI_API_KEY`` from the environment only in LLM mode.
+    Returns:
+        - ``None`` for the default planner, or an ``LLMInvestigatorModel``.
+    Raises:
+        - ``MissingApiKeyError`` if LLM mode is selected without a key.
+    """
+    if mode == LLM_INVESTIGATOR:
+        return LLMInvestigatorModel.from_env()
+    return None
+
+
+def _render_narrative(narrative: Narrative) -> None:
+    """Renders the structured write-up of one LLM investigation.
+
+    Requires:
+        - ``narrative`` is an immutable ``Narrative`` value.
+    Effects:
+        - Writes narrative widgets to the Streamlit page.
+    Returns:
+        - ``None``.
+    Raises:
+        - Never raises intentionally.
+    """
+    st.markdown(f"**Written by {narrative.generated_by}** · confidence: {narrative.confidence.value}")
+    st.write(narrative.summary)
+    if narrative.fallback_reason:
+        st.warning(f"Fallback used: {narrative.fallback_reason}")
+    if narrative.causes:
+        st.markdown("**Root causes**")
+        for cause in narrative.causes:
+            st.write(f"- {cause.metric}: {cause.explanation}")
+    if narrative.recommended_actions:
+        st.markdown("**Recommended actions**")
+        for action in narrative.recommended_actions:
+            st.write(f"- {action}")
+    suggestion = narrative.suggested_rule
+    if suggestion is not None:
+        verdict = "VALID" if suggestion.valid else "REJECTED"
+        st.markdown(f"**Suggested rule ({verdict}, {suggestion.attempts} attempt(s))**")
+        st.code(suggestion.text, language="text")
+        for issue in suggestion.issues:
+            st.write(f"- {issue}")
+
+
+def _render_rule_suggestion() -> None:
+    """Renders the optional plain-English rule suggestion box.
+
+    Requires:
+        - Streamlit widgets are available in the current page context.
+    Effects:
+        - Calls the LLM only when the user submits a non-blank request.
+        - Writes the parser/validator verdict to the page.
+    Returns:
+        - ``None``.
+    Raises:
+        - Never raises intentionally; configuration and API errors are shown.
+    """
+    with st.expander("Suggest a rule (optional, needs OPENAI_API_KEY)"):
+        request = st.text_input("Plain-English rule request")
+        if not st.button("Suggest rule"):
+            return
+        if not request.strip():
+            st.warning("Enter a rule request first.")
+            return
+        try:
+            settings = LLMSettings.from_env()
+            suggestion = suggest_rule(request.strip(), OpenAIChatClient(settings))
+        except MissingApiKeyError as exc:
+            st.warning(str(exc))
+            return
+        except (LLMError, ValueError) as exc:
+            st.error(f"Rule suggestion failed: {exc}")
+            return
+        verdict = "VALID" if suggestion.valid else "REJECTED"
+        st.markdown(f"**{verdict}** ({suggestion.attempts} attempt(s))")
+        st.code(suggestion.text, language="text")
+        for issue in suggestion.issues:
+            st.write(f"- {issue}")
 
 
 def _render_kpis(data) -> None:
@@ -270,7 +367,10 @@ def _render_tabs(data) -> None:
             st.info("No investigations were produced for this batch.")
         for report in data.investigations:
             st.markdown(f"**{report.event_id}** - {report.rule_name} on {report.subject}")
-            st.write(report.summary)
+            if report.narrative is not None:
+                _render_narrative(report.narrative)
+            else:
+                st.write(report.summary)
             st.caption(
                 f"Root causes: {', '.join(report.root_causes) if report.root_causes else '(none)'} | "
                 f"Rounds: {report.rounds_used} | Wrapped up: {report.wrapped_up}"
@@ -281,6 +381,7 @@ def _render_tabs(data) -> None:
                     st.image(str(path), caption=path.name, use_container_width=False)
                 else:
                     st.warning(f"Chart file not found: {chart_path}")
+        _render_rule_suggestion()
 
     with failures:
         st.subheader("Failures")
@@ -321,13 +422,19 @@ def main() -> None:
             options=options,
             index=options.index(st.session_state["selected_scenario"]) if st.session_state["selected_scenario"] in options else 0,
         )
+        investigator_mode = st.radio("Investigator", (OFFLINE_INVESTIGATOR, LLM_INVESTIGATOR))
         run_clicked = st.button("Run simulation", type="primary")
         st.caption("No simulation runs automatically on initial load.")
 
     if run_clicked:
         scenario = _selected_scenario(st.session_state["selected_scenario"])
+        try:
+            model = _investigator_model(investigator_mode)
+        except MissingApiKeyError as exc:
+            st.sidebar.warning(f"{exc}; running with the offline planner.")
+            model = None
         with st.spinner("Running simulation..."):
-            st.session_state["last_data"] = run_dashboard_batch(scenario)
+            st.session_state["last_data"] = run_dashboard_batch(scenario, model=model)
 
     data = st.session_state["last_data"]
     if data is None:
