@@ -294,6 +294,16 @@ class TestAnalyze:
         assert stats["unique"] == 3
         assert stats["top"] in {"lahore", "karachi", "islamabad"}
 
+    def test_describe_mixed_table_keeps_text_columns(self, backend: OfflineBackend) -> None:
+        result = backend.analyze(AnalysisRequest("sales_transactions", "describe"))
+        assert "region" in result.columns
+        assert "product" in result.columns
+        assert "revenue" in result.columns
+        stats = {row[0]: dict(zip(result.columns[1:], row[1:])) for row in result.rows}
+        assert stats["count"]["region"] == 56
+        assert stats["unique"]["region"] == 4
+        assert stats["top"]["region"] in {"north", "south", "east", "west"}
+
     @pytest.mark.parametrize(
         "kwargs",
         [
