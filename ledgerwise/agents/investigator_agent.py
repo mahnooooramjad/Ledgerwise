@@ -652,10 +652,7 @@ class OfflineBackend:
                 return frame.nlargest(request.n, request.column, keep="first").reset_index(drop=True)
             case _:
                 selected = frame[[request.column]] if request.column else frame
-                numeric = selected.select_dtypes(include=["number", "bool"])
-                if request.column is None and not numeric.empty:
-                    selected = numeric
-                summary = selected.describe()
+                summary = selected.describe(include="all")
                 numeric_stats = {"mean", "std", "min", "25%", "50%", "75%", "max"}
                 for column in summary.columns:
                     if pd.api.types.is_numeric_dtype(selected[column]):
