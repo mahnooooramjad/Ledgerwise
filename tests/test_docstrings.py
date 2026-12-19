@@ -1,4 +1,4 @@
-"""Checks that every public function, method, property and class of Ledgerwise
+﻿"""Checks that every public function, method, property and class of Ledgerwise
 documents its contract as Requires / Effects-or-Returns / Raises.
 
 Testing strategy (partitions):
@@ -15,6 +15,8 @@ import inspect
 import pytest
 
 MODULES = [
+    "ledgerwise.dashboard.model",
+    "ledgerwise.dashboard.service",
     "ledgerwise.dsl.ast",
     "ledgerwise.dsl.errors",
     "ledgerwise.dsl.parser",

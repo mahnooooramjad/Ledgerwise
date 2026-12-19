@@ -57,8 +57,18 @@ type Step = tuple[int, dict[str, Scalar]]  # (day offset, fields)
 
 
 def _sale(**changes: Scalar) -> dict[str, Scalar]:
+    """Builds a sales record using only the declared sales schema fields.
+
+    Requires:
+        - `changes` keys are valid sales metric names with scalar values.
+    Effects:
+        - None.
+    Returns:
+        - A dict containing the sales schema fields, with overrides applied.
+    Raises:
+        - Never raises intentionally.
+    """
     fields: dict[str, Scalar] = {
-        "region": "north",
         "revenue": 10000.0,
         "gross_margin": 35.0,
         "unit_cost": 40.0,
@@ -69,8 +79,18 @@ def _sale(**changes: Scalar) -> dict[str, Scalar]:
 
 
 def _stock(**changes: Scalar) -> dict[str, Scalar]:
+    """Builds an inventory record using only the declared inventory schema fields.
+
+    Requires:
+        - `changes` keys are valid inventory metric names with scalar values.
+    Effects:
+        - None.
+    Returns:
+        - A dict containing the inventory schema fields, with overrides applied.
+    Raises:
+        - Never raises intentionally.
+    """
     fields: dict[str, Scalar] = {
-        "sku": "SKU-1001",
         "stock_level": 500,
         "reorder_point": 100,
         "days_since_last_sale": 3,
@@ -91,7 +111,18 @@ def _payment(i: int, **changes: Scalar) -> dict[str, Scalar]:
 
 
 def _approval(**changes: Scalar) -> dict[str, Scalar]:
-    return {"approver": "finance_manager", "amount": 5000.0, "approver_limit": 10000.0} | changes
+    """Builds an approvals record using only the declared approvals schema fields.
+
+    Requires:
+        - `changes` keys are valid approvals metric names with scalar values.
+    Effects:
+        - None.
+    Returns:
+        - A dict containing the approvals schema fields, with overrides applied.
+    Raises:
+        - Never raises intentionally.
+    """
+    return {"amount": 5000.0, "approver_limit": 10000.0} | changes
 
 
 def _scenario_steps(name: str, first_day: datetime) -> list[Step]:
@@ -115,7 +146,7 @@ def _scenario_steps(name: str, first_day: datetime) -> list[Step]:
         case "stockout_risk":
             return [(0, _stock()), (1, _stock(stock_level=300)), (2, _stock(stock_level=180)), (3, _stock(stock_level=80))]
         case "dead_stock":
-            dead = {"sku": "SKU-1005", "stock_level": 140, "reorder_point": 60, "stock_value": 8400.0}
+            dead = {"stock_level": 140, "reorder_point": 60, "stock_value": 8400.0}
             return [(d, _stock(**dead, days_since_last_sale=88 + d)) for d in range(4)]
         case "overdue_ar":
             return [(d, _payment(d)) for d in range(3)] + [

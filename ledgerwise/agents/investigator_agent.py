@@ -652,7 +652,18 @@ class OfflineBackend:
                 return frame.nlargest(request.n, request.column, keep="first").reset_index(drop=True)
             case _:
                 selected = frame[[request.column]] if request.column else frame
-                summary = selected.describe().astype(float)
+                numeric = selected.select_dtypes(include=["number", "bool"])
+                if request.column is None and not numeric.empty:
+                    selected = numeric
+                summary = selected.describe()
+                numeric_stats = {"mean", "std", "min", "25%", "50%", "75%", "max"}
+                for column in summary.columns:
+                    if pd.api.types.is_numeric_dtype(selected[column]):
+                        summary[column] = pd.to_numeric(summary[column], errors="coerce")
+                    else:
+                        for stat in numeric_stats:
+                            if stat in summary.index:
+                                summary.loc[stat, column] = None
                 return summary.reset_index(names="statistic")
 
     def search_documents(self, query: str, k: int = 3) -> tuple[DocumentHit, ...]:

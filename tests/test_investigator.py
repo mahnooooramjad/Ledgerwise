@@ -286,6 +286,14 @@ class TestAnalyze:
         assert {"count", "mean", "std", "min", "max"} <= set(result.column("statistic"))
         assert all(isinstance(v, float) for v in result.column("refund_rate"))
 
+    def test_describe_text_column_returns_summary_not_tool_error(self, backend: OfflineBackend) -> None:
+        result = backend.analyze(AnalysisRequest("inventory_stock", "describe", column="warehouse"))
+        assert result.columns == ("statistic", "warehouse")
+        stats = {stat: value for stat, value in result.rows}
+        assert stats["count"] == 6
+        assert stats["unique"] == 3
+        assert stats["top"] in {"lahore", "karachi", "islamabad"}
+
     @pytest.mark.parametrize(
         "kwargs",
         [
@@ -553,7 +561,8 @@ class TestActionExecutor:
         executor, _, results = run(event)
         (order,) = executor.purchase_orders()
         assert isinstance(order, PurchaseOrder) and order.quantity == 200
-        assert order.sku == event.context["sku"] and order.event_id == event.event_id
+        # stock schema has no sku; executor falls back to record_id.
+        assert order.sku == event.record_id and order.event_id == event.event_id
         assert [r.status for r in results] == [ActionStatus.EXECUTED] * 2
 
     def test_suspend_flips_the_process_flag_once(self) -> None:
@@ -694,6 +703,10 @@ class TestStreamSimulator:
     def test_every_record_carries_its_stream_schema(self) -> None:
         for record in StreamSimulator(START).records():
             assert STREAM_SCHEMAS[record.stream] <= set(record), record.record_id
+
+    def test_every_record_matches_exact_stream_schema(self) -> None:
+        for record in StreamSimulator(START).records():
+            assert set(record.fields) == set(STREAM_SCHEMAS[record.stream]), record.record_id
 
     @pytest.mark.parametrize("rule", sorted(SCENARIOS))
     def test_each_scenario_fires_its_rule_once_on_its_last_record(self, rule: str) -> None:

@@ -1,4 +1,4 @@
-# Runtime and test dependencies. The generated ANTLR parser is committed,
+﻿# Runtime and test dependencies. The generated ANTLR parser is committed,
 # so no Java and no antlr4-tools are needed to run the code or the tests.
 antlr4-python3-runtime==4.13.2
 # Investigator agent: offline analysis (pandas) and Agg charts (matplotlib).
@@ -8,3 +8,5 @@ pytest==9.2.0
 pytest-cov==7.1.0
 # LLM investigator (optional at run time; imported only when the LLM is used)
 openai==3.73.0
+# Dashboard UI (read-only Streamlit app).
+streamlit==1.68.0
