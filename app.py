@@ -184,16 +184,18 @@ def _inject_css() -> None:
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DotGothic16&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap');
 html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-.stApp { background: #F7F8FA; }
-.block-container { padding-top: 1.6rem; padding-bottom: 2rem; max-width: 1600px; }
+.stApp { background: #F7F8FA; height: auto !important; min-height: 100vh; overflow: visible !important; }
+.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1600px; }
 
-/* Sidebar: ~21% width, light cool grey, thin divider */
+/* Scroll the document itself so embedded/narrow browsers never trap the wheel. */
+[data-testid="stAppViewContainer"] { height: auto !important; min-height: 100vh; overflow: visible !important; }
+[data-testid="stMain"] { height: auto !important; overflow: visible !important; }
+
+/* Sidebar: Streamlit owns the width so collapsed/expanded layouts stay aligned. */
 section[data-testid="stSidebar"] {
-  width: 21vw !important; min-width: 260px; max-width: 360px;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
   background: #F1F3F7; border-right: 1px solid #E5E8ED;
 }
-section[data-testid="stSidebar"] > div:first-child { width: 21vw !important; min-width: 260px; max-width: 360px; }
-div[data-testid="stSidebarResizer"] { display: none; }
 section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding: 1.4rem 1rem; }
 section[data-testid="stSidebar"] * { color: #172033; }
 section[data-testid="stSidebar"] .stCaption,
@@ -212,14 +214,14 @@ section[data-testid="stSidebar"] .stButton > button {
 section[data-testid="stSidebar"] .stButton > button:hover { background: #172A48; color: #FFFFFF; }
 section[data-testid="stSidebar"] hr { border-color: #E5E8ED; }
 
-.sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 0 0 1rem 0; margin-bottom: 0.8rem; border-bottom: 1px solid #E5E8ED; }
+.sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 0 0 1rem 0; margin-bottom: 0.8rem; border-bottom: 1px solid #E5E8ED; min-width: 0; }
 .brand-mark { display: flex; align-items: flex-end; gap: 3px; height: 18px; }
 .brand-mark span { width: 4px; background: #101E38; border-radius: 1px; display: block; }
 .brand-mark span:nth-child(1) { height: 7px; }
 .brand-mark span:nth-child(2) { height: 12px; }
 .brand-mark span:nth-child(3) { height: 18px; }
-.sidebar-brand .name { font-size: 15px; font-weight: 600; color: #101E38; letter-spacing: 0.16em; text-transform: uppercase; }
-.sidebar-brand .tag { font-size: 10px; color: #9299A4; margin-top: 2px; text-transform: uppercase; letter-spacing: 0.12em; }
+.sidebar-brand .name { font-size: 15px; font-weight: 600; color: #101E38; letter-spacing: 0.16em; text-transform: uppercase; white-space: nowrap; }
+.sidebar-brand .tag { font-size: 10px; color: #9299A4; margin-top: 2px; text-transform: uppercase; letter-spacing: 0.12em; white-space: nowrap; }
 .sidebar-section { font-size: 10px; font-weight: 600; color: #9299A4 !important; text-transform: uppercase; letter-spacing: 0.12em; margin: 1rem 0 0.45rem 0; }
 
 .sidebar-nav { display: flex; flex-direction: column; gap: 4px; margin-bottom: 1.1rem; }
@@ -229,10 +231,11 @@ section[data-testid="stSidebar"] hr { border-color: #E5E8ED; }
 .nav-item.active svg { stroke: #172033; }
 
 /* Header */
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.1rem; }
-.page-title { font-size: 26px; font-weight: 500; color: #172033; margin: 0; line-height: 1.25; letter-spacing: -0.01em; }
-.page-subtitle { color: #9299A4; font-size: 11px; margin-top: 0.45rem; font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.6; }
-.live-pill { display: inline-flex; align-items: center; gap: 0.45rem; padding: 6px 10px; border-radius: 3px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.14em; border: 1px solid #D7E8DF; background: #EAF4EF; color: #438B73; white-space: nowrap; }
+.page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0.75rem 1rem; margin-bottom: 1.1rem; }
+.page-header > div:first-child { min-width: 0; flex: 1 1 320px; }
+.page-title { font-size: 26px; font-weight: 500; color: #172033; margin: 0; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.page-subtitle { color: #9299A4; font-size: 11px; margin-top: 0.45rem; font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.6; overflow-wrap: anywhere; }
+.live-pill { display: inline-flex; align-items: center; gap: 0.45rem; padding: 6px 10px; border-radius: 3px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.14em; border: 1px solid #D7E8DF; background: #EAF4EF; color: #438B73; white-space: nowrap; flex-shrink: 0; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #438B73; display: inline-block; }
 
 /* KPI cards */
