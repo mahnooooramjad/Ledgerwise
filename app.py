@@ -6,6 +6,9 @@ The UI stores only the selected scenario and the last detached DashboardData in
 
 from __future__ import annotations
 
+from collections import Counter
+from datetime import UTC
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -26,6 +29,7 @@ from ledgerwise.streaming.simulator import SCENARIOS
 FULL_TIMELINE = "Full timeline (all 14 scenarios)"
 OFFLINE_INVESTIGATOR = "Offline planner"
 LLM_INVESTIGATOR = "LLM (needs OPENAI_API_KEY)"
+STREAM_ORDER = ("sales", "inventory", "payments", "approvals", "returns", "customers")
 
 
 def _scenario_options() -> list[str]:
@@ -75,6 +79,94 @@ def _investigator_model(mode: str):
     return None
 
 
+def _last_run_label(data) -> str:
+    """Builds the header timestamp from the current detached batch.
+
+    Requires:
+        - ``data`` is None or a ``DashboardData`` instance.
+    Effects:
+        - None.
+    Returns:
+        - A monospace-ready ``LAST RUN ...`` string, or ``NO BATCH RUN``.
+    Raises:
+        - Never raises intentionally.
+    """
+    if data is None:
+        return "NO BATCH RUN"
+    stamps = [
+        value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+        for value in [*[event.fired_at for event in data.events], *[record.timestamp for record in data.telemetry_records]]
+    ]
+    if not stamps:
+        return "NO BATCH RUN"
+    latest = max(stamps).astimezone(UTC)
+    return f"LAST RUN {latest:%Y-%m-%d %H:%M UTC}"
+
+
+def _render_sidebar_nav() -> None:
+    """Renders the stationary navigation card list in the sidebar.
+
+    Requires:
+        - Streamlit is rendering the current sidebar.
+    Effects:
+        - Writes navigation markup to the sidebar.
+    Returns:
+        - ``None``.
+    Raises:
+        - Never raises intentionally.
+    """
+    icons = {
+        "Overview": '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',
+        "Telemetry": '<path d="M3 12h3l2-6 4 12 3-8 2 2h4"/>',
+        "Events &amp; Actions": '<path d="M13 2 5 14h6l-1 8 8-12h-6z"/>',
+        "Business Controls": '<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/>',
+        "Investigations": '<circle cx="11" cy="11" r="6"/><path d="m16 16 5 5"/>',
+        "Failures": '<path d="M12 4 3 20h18z"/><path d="M12 10v5M12 17h.01"/>',
+    }
+    items = []
+    for index, (label, icon) in enumerate(icons.items()):
+        active = " active" if index == 0 else ""
+        items.append(
+            f'<div class="nav-item{active}"><svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg><span>{label}</span></div>'
+        )
+    st.markdown(f'<div class="sidebar-nav">{"".join(items)}</div>', unsafe_allow_html=True)
+
+
+def _render_chart(data) -> None:
+    """Renders the telemetry-volume bar panel from real batch records.
+
+    Requires:
+        - ``data`` is a ``DashboardData`` instance.
+    Effects:
+        - Writes a bar-chart panel to the Streamlit page.
+    Returns:
+        - ``None``.
+    Raises:
+        - Never raises intentionally.
+    """
+    counts = Counter(str(record.stream.value) for record in data.telemetry_records)
+    values = [counts.get(stream, 0) for stream in STREAM_ORDER]
+    maximum = max(values, default=0) or 1
+    columns = []
+    for index, (stream, value) in enumerate(zip(STREAM_ORDER, values)):
+        height = max(6, round(value / maximum * 100))
+        label = escape(stream.upper())
+        columns.append(
+            '<div class="bar-column">'
+            f'<div class="bar-track" title="{label}: {value}">'
+            f'<div class="lw-bar bar-{index}" style="height:{height}%"></div></div>'
+            f'<div class="bar-label">{label[:4]}</div></div>'
+        )
+    timeframe = escape(data.scenario or FULL_TIMELINE)
+    st.markdown(
+        '<div class="chart-panel">'
+        '<div class="chart-head"><div class="chart-title">Telemetry volume</div>'
+        f'<div class="chart-time">{timeframe}</div></div>'
+        f'<div class="bar-chart">{"".join(columns)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _inject_css() -> None:
     """Injects visual styling for the dashboard.
 
@@ -90,95 +182,129 @@ def _inject_css() -> None:
     st.markdown(
         """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DotGothic16&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap');
 html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
 .stApp { background: #F7F8FA; }
-.block-container { padding-top: 1.5rem; padding-bottom: 2rem; max-width: 1600px; }
+.block-container { padding-top: 1.6rem; padding-bottom: 2rem; max-width: 1600px; }
 
-/* Sidebar */
-section[data-testid="stSidebar"] { background: linear-gradient(180deg, #101E38 0%, #172A48 100%); border-right: 1px solid #0d1830; }
-section[data-testid="stSidebar"] * { color: #E8EDF5; }
-section[data-testid="stSidebar"] .stCaption, section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * { color: #A9B6CA !important; }
-section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] .stRadio label p { color: #D7DFEA !important; }
-section[data-testid="stSidebar"] [data-baseweb="select"] > div { background: #1E3356; border-color: #2C446B; color: #F3F6FA; }
-section[data-testid="stSidebar"] [data-baseweb="select"] span { color: #F3F6FA !important; }
-section[data-testid="stSidebar"] .stButton > button { background: #C43D50; color: #FFFFFF; border: none; border-radius: 10px; font-weight: 600; padding: 0.7rem 1rem; width: 100%; box-shadow: 0 6px 16px rgba(196,61,80,0.28); }
-section[data-testid="stSidebar"] .stButton > button:hover { background: #B03446; color: #FFFFFF; }
-section[data-testid="stSidebar"] hr { border-color: #2C446B; }
-.sidebar-brand { padding: 0.25rem 0 1rem 0; margin-bottom: 0.5rem; border-bottom: 1px solid #2C446B; }
-.sidebar-brand .name { font-size: 1.1rem; font-weight: 700; color: #FFFFFF; letter-spacing: 0.02em; }
-.sidebar-brand .tag { font-size: 0.72rem; color: #A9B6CA; margin-top: 0.25rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.sidebar-section { font-size: 0.72rem; font-weight: 600; color: #8EA0BA !important; text-transform: uppercase; letter-spacing: 0.1em; margin: 1rem 0 0.35rem 0; }
+/* Sidebar: ~21% width, light cool grey, thin divider */
+section[data-testid="stSidebar"] {
+  width: 21vw !important; min-width: 260px; max-width: 360px;
+  background: #F1F3F7; border-right: 1px solid #E5E8ED;
+}
+section[data-testid="stSidebar"] > div:first-child { width: 21vw !important; min-width: 260px; max-width: 360px; }
+div[data-testid="stSidebarResizer"] { display: none; }
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding: 1.4rem 1rem; }
+section[data-testid="stSidebar"] * { color: #172033; }
+section[data-testid="stSidebar"] .stCaption,
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * { color: #9299A4 !important; font-size: 11px; }
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] .stRadio label p { color: #7B8492 !important; font-size: 13px; }
+section[data-testid="stSidebar"] [data-baseweb="select"] > div {
+  background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 4px; min-height: 38px;
+}
+section[data-testid="stSidebar"] [data-baseweb="select"] span { color: #172033 !important; font-size: 13px; }
+section[data-testid="stSidebar"] .stButton > button {
+  background: #101E38; color: #FFFFFF; border: none; border-radius: 4px;
+  font-weight: 500; font-size: 13px; letter-spacing: 0.02em; padding: 0.7rem 1rem; width: 100%;
+  box-shadow: none;
+}
+section[data-testid="stSidebar"] .stButton > button:hover { background: #172A48; color: #FFFFFF; }
+section[data-testid="stSidebar"] hr { border-color: #E5E8ED; }
+
+.sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 0 0 1rem 0; margin-bottom: 0.8rem; border-bottom: 1px solid #E5E8ED; }
+.brand-mark { display: flex; align-items: flex-end; gap: 3px; height: 18px; }
+.brand-mark span { width: 4px; background: #101E38; border-radius: 1px; display: block; }
+.brand-mark span:nth-child(1) { height: 7px; }
+.brand-mark span:nth-child(2) { height: 12px; }
+.brand-mark span:nth-child(3) { height: 18px; }
+.sidebar-brand .name { font-size: 15px; font-weight: 600; color: #101E38; letter-spacing: 0.16em; text-transform: uppercase; }
+.sidebar-brand .tag { font-size: 10px; color: #9299A4; margin-top: 2px; text-transform: uppercase; letter-spacing: 0.12em; }
+.sidebar-section { font-size: 10px; font-weight: 600; color: #9299A4 !important; text-transform: uppercase; letter-spacing: 0.12em; margin: 1rem 0 0.45rem 0; }
+
+.sidebar-nav { display: flex; flex-direction: column; gap: 4px; margin-bottom: 1.1rem; }
+.nav-item { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 11px; border: 1px solid transparent; border-radius: 4px; font-size: 13px; font-weight: 500; color: #7B8492; }
+.nav-item.active { background: #FFFFFF; border-color: #E5E8ED; color: #172033; }
+.nav-item svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: #7B8492; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.nav-item.active svg { stroke: #172033; }
 
 /* Header */
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.25rem; }
-.page-title { font-size: 2rem; font-weight: 700; color: #172033; margin: 0; line-height: 1.2; }
-.page-subtitle { color: #7B8492; font-size: 0.95rem; margin-top: 0.35rem; }
-.status-pill { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 0.9rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; border: 1px solid #E5E8ED; background: #FFFFFF; color: #172033; white-space: nowrap; }
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.dot.green { background: #438B73; box-shadow: 0 0 0 4px rgba(67,139,115,0.12); }
-.dot.amber { background: #D89B2B; box-shadow: 0 0 0 4px rgba(216,155,43,0.12); }
-.dot.red { background: #C43D50; box-shadow: 0 0 0 4px rgba(196,61,80,0.12); }
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.1rem; }
+.page-title { font-size: 26px; font-weight: 500; color: #172033; margin: 0; line-height: 1.25; letter-spacing: -0.01em; }
+.page-subtitle { color: #9299A4; font-size: 11px; margin-top: 0.45rem; font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.6; }
+.live-pill { display: inline-flex; align-items: center; gap: 0.45rem; padding: 6px 10px; border-radius: 3px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.14em; border: 1px solid #D7E8DF; background: #EAF4EF; color: #438B73; white-space: nowrap; }
+.live-dot { width: 6px; height: 6px; border-radius: 50%; background: #438B73; display: inline-block; }
 
 /* KPI cards */
-[data-testid="stMetric"] { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 14px; padding: 1rem 1.1rem; box-shadow: 0 2px 8px rgba(16,30,56,0.04); }
-[data-testid="stMetric"] label { color: #7B8492 !important; font-size: 0.78rem !important; font-weight: 600 !important; text-transform: uppercase; letter-spacing: 0.04em; }
-[data-testid="stMetric"] [data-testid="stMetricValue"] { color: #172033; font-size: 2rem; font-weight: 700; line-height: 1.2; }
-[data-testid="stMetric"] [data-testid="stMetricDelta"] { font-size: 0.78rem; }
+[data-testid="stMetric"] { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 4px; padding: 16px 18px; box-shadow: none; }
+[data-testid="stMetric"] label { color: #9299A4 !important; font-size: 14px !important; font-weight: 500 !important; text-transform: uppercase; letter-spacing: 0.09em; }
+[data-testid="stMetric"] [data-testid="stMetricValue"] {
+  font-family: 'DotGothic16', 'Courier New', monospace !important; color: #172A48;
+  font-size: 38px; font-weight: 400; line-height: 1.1; letter-spacing: 0.02em;
+}
+[data-testid="stMetric"] [data-testid="stMetricDelta"] {
+  font-family: 'IBM Plex Mono', monospace !important; color: #438B73 !important;
+  font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap;
+}
+
+/* Chart panel */
+.chart-panel { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 4px; padding: 18px 20px 14px; margin: 0 0 18px 0; }
+.chart-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 16px; }
+.chart-title { font-size: 12px; font-weight: 600; color: #9299A4; text-transform: uppercase; letter-spacing: 0.12em; }
+.chart-time { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #9299A4; letter-spacing: 0.05em; text-align: right; }
+.bar-chart { height: 168px; display: flex; align-items: flex-end; gap: 22px; padding: 0 6px; }
+.bar-column { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 8px; }
+.bar-track { width: 100%; max-width: 46px; height: 100%; display: flex; align-items: flex-end; }
+.lw-bar { width: 100%; border-radius: 3px 3px 0 0; background: linear-gradient(180deg, var(--bar-top), var(--bar-bottom)); }
+.bar-0 { --bar-top: #E8EAEE; --bar-bottom: #D9DDE2; }
+.bar-1 { --bar-top: #CFD4DB; --bar-bottom: #B1B8C2; }
+.bar-2 { --bar-top: #B7BFC9; --bar-bottom: #9AA4B1; }
+.bar-3 { --bar-top: #9AA4B1; --bar-bottom: #8993A2; }
+.bar-4 { --bar-top: #566A87; --bar-bottom: #405875; }
+.bar-5 { --bar-top: #2B3F5E; --bar-bottom: #172A48; }
+.bar-label { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: #9299A4; text-transform: uppercase; letter-spacing: 0.08em; }
 
 /* Tabs */
 .stTabs [data-baseweb="tab-list"] { gap: 0.25rem; background: transparent; border-bottom: 1px solid #E5E8ED; padding-bottom: 0; }
-.stTabs [data-baseweb="tab"] { height: 2.8rem; padding: 0 1rem; color: #7B8492; font-weight: 500; border-radius: 8px 8px 0 0; }
+.stTabs [data-baseweb="tab"] { height: 2.7rem; padding: 0 0.9rem; color: #7B8492; font-weight: 500; font-size: 13px; border-radius: 4px 4px 0 0; }
 .stTabs [aria-selected="true"] { color: #101E38 !important; font-weight: 600; background: #FFFFFF; border-bottom: 2px solid #101E38; }
 .stTabs [data-baseweb="tab-highlight"] { display: none; }
 .stTabs [data-baseweb="tab-border"] { background-color: #E5E8ED; }
 
 /* Content cards */
-.panel { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 14px; padding: 1.1rem 1.2rem; box-shadow: 0 2px 8px rgba(16,30,56,0.04); margin-bottom: 1rem; }
-.panel-title { font-size: 0.95rem; font-weight: 600; color: #172033; margin-bottom: 0.15rem; }
-.panel-sub { font-size: 0.8rem; color: #7B8492; margin-bottom: 0.9rem; }
-
-/* Flow strip */
-.flow-strip { display: flex; gap: 0.5rem; align-items: stretch; flex-wrap: wrap; margin: 0.25rem 0 1rem 0; }
-.flow-step { flex: 1; min-width: 140px; background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 12px; padding: 0.85rem 0.9rem; }
-.flow-step .k { font-size: 0.67rem; font-weight: 700; color: #7B8492; text-transform: uppercase; letter-spacing: 0.08em; }
-.flow-step .v { font-size: 0.92rem; font-weight: 600; color: #172033; margin-top: 0.25rem; }
-.flow-step .d { font-size: 0.74rem; color: #7B8492; margin-top: 0.2rem; line-height: 1.4; }
-.flow-step.active { border-color: #B9C7DD; background: #F8FAFD; }
+.panel { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 4px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
 
 /* Summary grid */
 .summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin: 0.25rem 0 0.5rem 0; }
-.summary-item { background: #F7F8FA; border: 1px solid #EBEEF2; border-radius: 10px; padding: 0.8rem 0.9rem; }
-.summary-item .label { font-size: 0.7rem; font-weight: 600; color: #7B8492; text-transform: uppercase; letter-spacing: 0.05em; }
-.summary-item .value { font-size: 1rem; font-weight: 600; color: #172033; margin-top: 0.25rem; word-break: break-word; }
+.summary-item { background: #F7F8FA; border: 1px solid #EBEEF2; border-radius: 4px; padding: 0.75rem 0.85rem; }
+.summary-item .label { font-size: 10px; font-weight: 600; color: #9299A4; text-transform: uppercase; letter-spacing: 0.1em; }
+.summary-item .value { font-size: 13px; font-weight: 500; color: #172033; margin-top: 0.25rem; word-break: break-word; font-family: 'IBM Plex Mono', monospace; }
 
-/* Dataframes */
-[data-testid="stDataFrame"] { border: 1px solid #E5E8ED; border-radius: 12px; overflow: hidden; background: #FFFFFF; }
-
-/* Alerts */
-div[data-testid="stAlert"] { border-radius: 12px; }
-
-/* Headings */
-h2, h3 { color: #172033 !important; font-weight: 650 !important; }
-.small-note { color: #7B8492; font-size: 0.82rem; }
+/* Dataframes / alerts / headings */
+[data-testid="stDataFrame"] { border: 1px solid #E5E8ED; border-radius: 4px; overflow: hidden; background: #FFFFFF; }
+div[data-testid="stAlert"] { border-radius: 4px; }
+h2, h3 { color: #172033 !important; font-weight: 500 !important; }
+.small-note { color: #9299A4; font-size: 11px; font-family: 'IBM Plex Mono', monospace; }
 
 /* Investigation card */
-.inv-card { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 0.85rem; }
-.inv-title { font-size: 0.96rem; font-weight: 600; color: #172033; margin-bottom: 0.35rem; }
-.inv-meta { color: #7B8492; font-size: 0.78rem; margin-top: 0.5rem; }
+.inv-card { background: #FFFFFF; border: 1px solid #E5E8ED; border-radius: 4px; padding: 0.9rem 1rem; margin-bottom: 0.8rem; }
+.inv-title { font-size: 14px; font-weight: 600; color: #172033; margin-bottom: 0.35rem; }
+.inv-meta { color: #9299A4; font-size: 11px; font-family: 'IBM Plex Mono', monospace; margin-top: 0.5rem; }
 
 /* Empty state */
-.empty-state { background: #FFFFFF; border: 1px dashed #D7DDE6; border-radius: 14px; padding: 2rem 1.5rem; text-align: center; margin: 1rem 0; }
-.empty-state .t { font-size: 1rem; font-weight: 600; color: #172033; }
-.empty-state .s { font-size: 0.86rem; color: #7B8492; margin-top: 0.35rem; }
+.empty-state { background: #FFFFFF; border: 1px dashed #D7DDE6; border-radius: 4px; padding: 2rem 1.5rem; text-align: center; margin: 1rem 0; }
+.empty-state .t { font-size: 14px; font-weight: 500; color: #172033; }
+.empty-state .s { font-size: 12px; color: #9299A4; margin-top: 0.35rem; }
 
 @media (max-width: 900px) {
   .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-header { flex-direction: column; }
+  .bar-chart { gap: 10px; }
 }
 @media (max-width: 640px) {
   .summary-grid { grid-template-columns: 1fr; }
-  .flow-step { min-width: 100%; }
+  .bar-chart { gap: 6px; }
+  .bar-label { font-size: 8px; }
 }
 </style>
 """,
@@ -267,12 +393,13 @@ def _render_kpis(data) -> None:
     Raises:
         - Never raises intentionally.
     """
+    success_rate = (data.succeeded / data.processed * 100) if data.processed else 0.0
     cols = st.columns(5)
-    cols[0].metric("Processed", data.processed)
-    cols[1].metric("Succeeded", data.succeeded)
-    cols[2].metric("Failed", data.failed)
-    cols[3].metric("Events", len(data.events))
-    cols[4].metric("Investigations", len(data.investigations))
+    cols[0].metric("Processed", data.processed, f"{data.processed} RECORDS", delta_color="off")
+    cols[1].metric("Succeeded", data.succeeded, f"{success_rate:.1f}% CLEAN", delta_color="off")
+    cols[2].metric("Failed", data.failed, f"{data.failed} EXCEPTIONS", delta_color="off")
+    cols[3].metric("Events", len(data.events), f"{len(data.events)} TRIGGERS", delta_color="off")
+    cols[4].metric("Investigations", len(data.investigations), f"{len(data.investigations)} REPORTS", delta_color="off")
 
 
 def _events_df(data) -> pd.DataFrame:
@@ -380,32 +507,6 @@ def _failures_df(data) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows)
-
-
-def _render_flow_strip() -> None:
-    """Renders a visual flow guide for the dashboard tabs.
-
-    Requires:
-        - Streamlit is rendering the current page.
-    Effects:
-        - Writes a flow strip to the page.
-    Returns:
-        - ``None``.
-    Raises:
-        - Never raises intentionally.
-    """
-    st.markdown(
-        """
-<div class="flow-strip">
-  <div class="flow-step active"><div class="k">Step 1</div><div class="v">Simulation</div><div class="d">Choose a scenario and run a fresh batch.</div></div>
-  <div class="flow-step"><div class="k">Step 2</div><div class="v">Telemetry</div><div class="d">Review the records that entered the runtime.</div></div>
-  <div class="flow-step"><div class="k">Step 3</div><div class="v">Events & Actions</div><div class="d">See which rules fired and what actions ran.</div></div>
-  <div class="flow-step"><div class="k">Step 4</div><div class="v">Controls & Investigations</div><div class="d">Inspect business impact and agent findings.</div></div>
-  <div class="flow-step"><div class="k">Step 5</div><div class="v">Failures</div><div class="d">Confirm diagnostics when a run is not clean.</div></div>
-</div>
-""",
-        unsafe_allow_html=True,
-    )
 
 
 def _render_tabs(data) -> None:
@@ -566,12 +667,13 @@ def main() -> None:
         st.markdown(
             """
 <div class="sidebar-brand">
-  <div class="name">Ledgerwise</div>
-  <div class="tag">Financial Workflow Console</div>
+  <div class="brand-mark"><span></span><span></span><span></span></div>
+  <div><div class="name">Ledgerwise</div><div class="tag">Financial Workflow Console</div></div>
 </div>
 """,
             unsafe_allow_html=True,
         )
+        _render_sidebar_nav()
         st.header("Simulation")
         st.markdown('<div class="sidebar-section">Scenario</div>', unsafe_allow_html=True)
         st.session_state["selected_scenario"] = st.selectbox(
@@ -587,25 +689,19 @@ def main() -> None:
 
     # Main header
     data = st.session_state["last_data"]
-    status_dot = "amber"
-    status_text = "Ready to run"
-    if data is not None:
-        status_dot = "red" if data.failed > 0 else "green"
-        status_text = "Attention needed" if data.failed > 0 else "Batch healthy"
+    last_run = _last_run_label(data)
     st.markdown(
         f"""
 <div class="page-header">
   <div>
     <div class="page-title">Ledgerwise Dashboard</div>
-    <div class="page-subtitle">Read-only Stage 4B dashboard. Runs a fresh runtime per simulation and stores only detached results.</div>
+    <div class="page-subtitle">Read-only Stage 4B dashboard. Runs a fresh runtime per simulation and stores only detached results. <span class="chart-time">{last_run}</span></div>
   </div>
-  <div class="status-pill"><span class="dot {status_dot}"></span>{status_text}</div>
+  <div class="live-pill"><span class="live-dot"></span>LIVE</div>
 </div>
 """,
         unsafe_allow_html=True,
     )
-
-    _render_flow_strip()
 
     if run_clicked:
         scenario = _selected_scenario(st.session_state["selected_scenario"])
@@ -635,6 +731,7 @@ def main() -> None:
         return
 
     _render_kpis(data)
+    _render_chart(data)
     _render_tabs(data)
 
 
