@@ -185,7 +185,8 @@ def _inject_css() -> None:
 @import url('https://fonts.googleapis.com/css2?family=DotGothic16&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap');
 html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
 .stApp { background: #F7F8FA; height: auto !important; min-height: 100vh; overflow: visible !important; }
-.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1600px; }
+/* Streamlit's header is absolutely positioned (~60px); clear it so the heading is never covered. */
+.block-container { padding-top: 4.75rem; padding-bottom: 3rem; max-width: 1600px; }
 
 /* Scroll the document itself so embedded/narrow browsers never trap the wheel. */
 [data-testid="stAppViewContainer"] { height: auto !important; min-height: 100vh; overflow: visible !important; }
