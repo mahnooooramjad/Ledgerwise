@@ -27,6 +27,10 @@ External monitor:
 - a CSV source is polled incrementally through the real runtime, publishes a
   detached DTO and derives alerts from existing notifications/failures;
 - a conflicting duplicate ID is still reported as an INGESTION failure.
+
+Simulated refresh:
+- a simulated batch is created only by clicking 'Run simulation'; fragment
+  refreshes reuse the saved detached DTO instead of running the runtime again.
 """
 
 from __future__ import annotations
@@ -226,16 +230,56 @@ def test_service_does_not_import_streamlit() -> None:
     assert "from streamlit" not in source
 
 
-def test_apptest_initial_load_runs_simulated_batch_automatically() -> None:
+def test_apptest_initial_load_does_not_run_simulated_batch() -> None:
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
     assert not at.exception
-    data = at.session_state["last_data"]
-    assert data is not None
-    assert data.scenario is None
-    assert data.processed == 89
-    assert len(at.metric) == 5
+    assert at.session_state["last_data"] is None
+    assert len(at.metric) == 0
+
+
+def test_apptest_fragment_refresh_reuses_saved_simulation() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    import app
+
+    original = app.run_dashboard_batch
+    app._test_original_run = original
+    source = """
+import app
+import streamlit as st
+
+if "calls" not in st.session_state:
+    st.session_state["calls"] = []
+
+
+def counting_run(scenario=None, **kwargs):
+    st.session_state["calls"].append(scenario)
+    return app._test_original_run(scenario, **kwargs)
+
+
+app.run_dashboard_batch = counting_run
+app.main()
+"""
+    try:
+        at = AppTest.from_string(source, default_timeout=120).run()
+        assert not at.exception
+        assert list(at.session_state["calls"]) == []
+
+        at.sidebar.selectbox[0].set_value("revenue_drop")
+        at.sidebar.button[0].click().run()
+        assert not at.exception
+        assert list(at.session_state["calls"]) == ["revenue_drop"]
+        first = at.session_state["last_data"]
+
+        at.run()
+        assert not at.exception
+        assert list(at.session_state["calls"]) == ["revenue_drop"]
+        assert at.session_state["last_data"] is first
+    finally:
+        app.run_dashboard_batch = original
+        del app._test_original_run
 
 
 def test_apptest_single_scenario_run_renders_kpis_and_tabs() -> None:
