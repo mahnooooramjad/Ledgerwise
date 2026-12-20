@@ -753,7 +753,8 @@ def _render_results(source_choice: str, scenario, model, monitor) -> None:
         - ``model`` is None or an ``InvestigatorModel``.
         - ``monitor`` is a ``StreamMonitor`` for external modes, else ``None``.
     Effects:
-        - Replaces only ``st.session_state['last_data']`` with a frozen DTO.
+        - Reads ``st.session_state['last_data']`` in simulated mode; replaces
+          it only after a fresh external poll.
         - Writes KPIs, charts, alerts and the six detail tabs.
     Returns:
         - ``None``.
@@ -767,10 +768,13 @@ def _render_results(source_choice: str, scenario, model, monitor) -> None:
             monitor.poll_once()
             data = monitor.latest()
     else:
-        data = run_dashboard_batch(scenario, model=model)
+        data = st.session_state["last_data"]
 
     if data is None:
-        st.info(f"Waiting for the first external record from {source_choice}...")
+        if monitor is None:
+            st.info("Select a scenario and click 'Run simulation' to view results.")
+        else:
+            st.info(f"Waiting for the first external record from {source_choice}...")
         return
 
     st.session_state["last_data"] = data

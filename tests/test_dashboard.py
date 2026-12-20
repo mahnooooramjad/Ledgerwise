@@ -27,6 +27,15 @@ External monitor:
 - a CSV source is polled incrementally through the real runtime, publishes a
   detached DTO and derives alerts from existing notifications/failures;
 - a conflicting duplicate ID is still reported as an INGESTION failure.
+
+Simulated refresh:
+- a simulated batch is created only by clicking 'Run simulation'; fragment
+  refreshes reuse the saved detached DTO instead of running the runtime again.
+
+RuntimeError partition:
+- a runtime-level failure is contained by the service instead of escaping, and
+  partial results stay detached; the monitor records start failures and still
+  publishes a DTO.
 """
 
 from __future__ import annotations
@@ -40,9 +49,10 @@ from pathlib import Path
 
 import pytest
 
+from ledgerwise.agents.base_worker import FailureCategory, WorkerFailure
 from ledgerwise.agents.investigator_agent import OfflineBackend, PlannerModel
 from ledgerwise.domain.ledger_state import LedgerState
-from ledgerwise.domain.records import AuditEvent
+from ledgerwise.domain.records import AuditEvent, Role
 from ledgerwise.dashboard.monitor import StreamMonitor
 from ledgerwise.domain.window_store import WindowStore
 from ledgerwise.runtime import LedgerOwnershipError, LedgerwiseRuntime
@@ -196,6 +206,24 @@ def test_failure_path_preserves_partial_results_and_diagnostics(tmp_path: Path) 
     _assert_no_live_runtime_refs(data)
 
 
+def test_service_contains_runtime_error_and_preserves_partial_results(monkeypatch) -> None:
+    service = _service()
+    original_run = service.LedgerwiseRuntime.run
+
+    def interrupted_run(self, records):
+        original_run(self, records)
+        raise RuntimeError("forced runtime-level failure")
+
+    monkeypatch.setattr(service.LedgerwiseRuntime, "run", interrupted_run)
+
+    data = service.run_dashboard_batch("revenue_drop")
+
+    assert data.scenario == "revenue_drop"
+    assert data.processed > 0
+    assert len(data.telemetry_records) == data.processed
+    _assert_no_live_runtime_refs(data)
+
+
 def test_dashboard_data_is_immutable_and_collections_are_tuples() -> None:
     service = _service()
     data = service.run_dashboard_batch("revenue_drop")
@@ -226,16 +254,56 @@ def test_service_does_not_import_streamlit() -> None:
     assert "from streamlit" not in source
 
 
-def test_apptest_initial_load_runs_simulated_batch_automatically() -> None:
+def test_apptest_initial_load_does_not_run_simulated_batch() -> None:
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
     assert not at.exception
-    data = at.session_state["last_data"]
-    assert data is not None
-    assert data.scenario is None
-    assert data.processed == 89
-    assert len(at.metric) == 5
+    assert at.session_state["last_data"] is None
+    assert len(at.metric) == 0
+
+
+def test_apptest_fragment_refresh_reuses_saved_simulation() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    import app
+
+    original = app.run_dashboard_batch
+    app._test_original_run = original
+    source = """
+import app
+import streamlit as st
+
+if "calls" not in st.session_state:
+    st.session_state["calls"] = []
+
+
+def counting_run(scenario=None, **kwargs):
+    st.session_state["calls"].append(scenario)
+    return app._test_original_run(scenario, **kwargs)
+
+
+app.run_dashboard_batch = counting_run
+app.main()
+"""
+    try:
+        at = AppTest.from_string(source, default_timeout=120).run()
+        assert not at.exception
+        assert list(at.session_state["calls"]) == []
+
+        at.sidebar.selectbox[0].set_value("revenue_drop")
+        at.sidebar.button[0].click().run()
+        assert not at.exception
+        assert list(at.session_state["calls"]) == ["revenue_drop"]
+        first = at.session_state["last_data"]
+
+        at.run()
+        assert not at.exception
+        assert list(at.session_state["calls"]) == ["revenue_drop"]
+        assert at.session_state["last_data"] is first
+    finally:
+        app.run_dashboard_batch = original
+        del app._test_original_run
 
 
 def test_apptest_single_scenario_run_renders_kpis_and_tabs() -> None:
@@ -336,6 +404,27 @@ def test_monitor_submits_external_records_and_publishes_alerts(tmp_path) -> None
             for alert in monitor.alerts()
         )
         assert monitor.errors() == ()
+        _assert_no_live_runtime_refs(data)
+    finally:
+        monitor.stop()
+
+
+def test_monitor_records_runtime_start_failure_and_publishes_snapshot(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "records.csv"
+    _external_csv(path, ["payments,PAY-EXT-START,2026-01-05T09:00:00Z,100,16,2,20000,0\n"])
+    monitor_module = importlib.import_module("ledgerwise.dashboard.monitor")
+    monitor = StreamMonitor(CsvSource(path), interval=0.01, batch_size=10)
+
+    def failing_start(self) -> None:
+        raise RuntimeError("forced runtime start failure")
+
+    monkeypatch.setattr(monitor_module.LedgerwiseRuntime, "start", failing_start)
+    try:
+        assert monitor.poll_once() == 0
+        data = monitor.latest()
+        assert data is not None
+        assert data.processed == 0
+        assert any("runtime start failed" in error for error in monitor.errors())
         _assert_no_live_runtime_refs(data)
     finally:
         monitor.stop()

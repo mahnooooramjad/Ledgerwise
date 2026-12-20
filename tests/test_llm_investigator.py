@@ -37,6 +37,8 @@ LLMInvestigatorModel (driven by the real InvestigatorAgent and OfflineBackend)
 - failure: client raises / final answer is not valid JSON / refusal ->
   planner fallback for the rest of that investigation, reason recorded,
   the client is not called again for that event.
+- hung request: the whole investigation has a wall-clock budget far below the
+  runtime ack timeout, and a blocking fake falls back to the planner.
 - suggested rule in the narrative: valid / invalid / absent.
 - concurrency: 8 investigations at once share one model.
 - rep: _check_rep rejects corrupted counters.
@@ -62,6 +64,7 @@ import json
 import os
 import socket
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,6 +75,7 @@ import pytest
 
 from conftest import read_policy
 from ledgerwise import llm_demo
+from ledgerwise.agents import llm_model
 from ledgerwise.agents.investigator_agent import (
     InvestigationReport,
     InvestigatorAgent,
@@ -155,6 +159,19 @@ class FakeChatClient:
         return reply
 
 
+class HangingChatClient:
+    """A fake LLM that blocks until released; never touches the network."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.requests = 0
+
+    def complete(self, messages, tools, response_schema):
+        self.requests += 1
+        self.release.wait(2.0)
+        return answer()
+
+
 def calls(*pairs: tuple[str, object]) -> ChatReply:
     """A reply asking for tools; arguments may be a dict or raw JSON text."""
     return ChatReply(
@@ -219,6 +236,10 @@ class TestLLMSettings:
     def test_repr_never_shows_the_key(self) -> None:
         settings = LLMSettings("sk-secret-value")
         assert "sk-secret-value" not in repr(settings) and "sk-secret-value" not in str(settings)
+
+    def test_default_request_timeout_is_well_below_the_runtime_ack_timeout(self) -> None:
+        settings = LLMSettings("sk-x")
+        assert settings.timeout_s <= 10.0
 
     @pytest.mark.parametrize("field", ["timeout_s", "max_output_tokens", "max_rows"])
     def test_limits_must_be_positive(self, field) -> None:
@@ -371,6 +392,22 @@ class TestLLMInvestigator:
         assert narrative.fallback_reason and report.summary == narrative.summary
         assert len(client.requests) == 1 and model.fallbacks == 1
         assert model.degraded_events() == (report.event_id,)
+
+    def test_hung_llm_call_falls_back_within_the_investigation_budget(self, backend, monkeypatch) -> None:
+        monkeypatch.setattr(llm_model, "INVESTIGATION_TIMEOUT_S", 0.05)
+        client = HangingChatClient()
+        try:
+            started = time.monotonic()
+            report, model = investigate(client, backend)
+            elapsed = time.monotonic() - started
+        finally:
+            client.release.set()
+
+        assert elapsed < 0.5
+        assert client.requests == 1 and model.fallbacks == 1
+        narrative = report.narrative
+        assert narrative is not None and narrative.generated_by == "planner"
+        assert narrative.fallback_reason and "timeout" in narrative.fallback_reason.lower()
 
     def test_invalid_suggested_rule_is_kept_but_marked_invalid(self, backend) -> None:
         client = FakeChatClient([answer(rule="RULE oops ON sales WHN revenue > 1 THEN ALERT END")])
