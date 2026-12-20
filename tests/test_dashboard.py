@@ -22,6 +22,11 @@ Failure path (controlled, no mocks of runtime):
 Immutability / detachment:
 - DashboardData is frozen; collections are tuples; no live runtime/ledger/thread
   references are retained; ledgerwise.dashboard.service does not import streamlit.
+
+External monitor:
+- a CSV source is polled incrementally through the real runtime, publishes a
+  detached DTO and derives alerts from existing notifications/failures;
+- a conflicting duplicate ID is still reported as an INGESTION failure.
 """
 
 from __future__ import annotations
@@ -38,9 +43,11 @@ import pytest
 from ledgerwise.agents.investigator_agent import OfflineBackend, PlannerModel
 from ledgerwise.domain.ledger_state import LedgerState
 from ledgerwise.domain.records import AuditEvent
+from ledgerwise.dashboard.monitor import StreamMonitor
 from ledgerwise.domain.window_store import WindowStore
 from ledgerwise.runtime import LedgerOwnershipError, LedgerwiseRuntime
 from ledgerwise.streaming.simulator import SCENARIOS, StreamSimulator
+from ledgerwise.streaming.source import CsvSource
 
 START = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
 
@@ -219,14 +226,16 @@ def test_service_does_not_import_streamlit() -> None:
     assert "from streamlit" not in source
 
 
-def test_apptest_initial_load_does_not_run_simulation() -> None:
+def test_apptest_initial_load_runs_simulated_batch_automatically() -> None:
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
-    assert at.session_state["last_data"] is None
     assert not at.exception
-    # No KPI metrics rendered before first run.
-    assert len(at.metric) == 0
+    data = at.session_state["last_data"]
+    assert data is not None
+    assert data.scenario is None
+    assert data.processed == 89
+    assert len(at.metric) == 5
 
 
 def test_apptest_single_scenario_run_renders_kpis_and_tabs() -> None:
@@ -251,6 +260,36 @@ def test_apptest_single_scenario_run_renders_kpis_and_tabs() -> None:
     assert len(at.tabs) == 6
 
 
+def test_apptest_external_csv_publishes_alerts_without_button(tmp_path) -> None:
+    from streamlit.testing.v1 import AppTest
+
+    path = tmp_path / "records.csv"
+    _external_csv(
+        path,
+        ["payments,PAY-EXT-UI,2026-01-05T09:00:00Z,72500,16,2,20000,0\n"],
+    )
+
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=120).run()
+    at.sidebar.radio[0].set_value("External CSV")
+    at.run()
+    at.sidebar.text_input[0].set_value(str(path))
+    at.run()
+
+    assert not at.exception
+    data = at.session_state["last_data"]
+    assert data is not None
+    assert data.processed == 1
+    assert any("Large payment" in n.message for n in data.notifications)
+
+    # Stop the service-owned monitor created by this AppTest session.
+    app_module = __import__("app")
+    with app_module._MONITORS_LOCK:
+        monitors = list(app_module._MONITORS.values())
+        app_module._MONITORS.clear()
+    for monitor in monitors:
+        monitor.stop()
+
+
 def test_apptest_rerun_does_not_raise_ledger_ownership_error() -> None:
     from streamlit.testing.v1 import AppTest
 
@@ -266,3 +305,60 @@ def test_apptest_rerun_does_not_raise_ledger_ownership_error() -> None:
     assert first is not second
     assert second.scenario == "revenue_drop"
     assert second.failed == 0
+
+
+_EXTERNAL_HEADER = (
+    "stream,record_id,timestamp,amount,vendor_id,overdue_invoices,overdue_amount,is_weekend\n"
+)
+
+
+def _external_csv(path, rows) -> None:
+    path.write_text(_EXTERNAL_HEADER + "".join(rows), encoding="utf-8")
+
+
+def test_monitor_submits_external_records_and_publishes_alerts(tmp_path) -> None:
+    path = tmp_path / "records.csv"
+    _external_csv(
+        path,
+        ["payments,PAY-EXT-001,2026-01-05T09:00:00Z,72500,16,2,20000,0\n"],
+    )
+    monitor = StreamMonitor(CsvSource(path), interval=0.01, batch_size=10)
+    try:
+        assert monitor.poll_once() == 1
+        data = monitor.latest()
+        assert data is not None
+        assert data.processed == 1
+        assert data.failed == 0
+        assert len(data.events) == 1
+        assert any(n.verb.value == "FINDING" for n in data.notifications)
+        assert any(
+            alert.kind == "notification" and "Large payment" in alert.detail
+            for alert in monitor.alerts()
+        )
+        assert monitor.errors() == ()
+        _assert_no_live_runtime_refs(data)
+    finally:
+        monitor.stop()
+
+
+def test_monitor_reports_conflicting_external_record_without_new_logic(tmp_path) -> None:
+    path = tmp_path / "records.csv"
+    _external_csv(
+        path,
+        [
+            "payments,PAY-EXT-001,2026-01-05T09:00:00Z,100,16,2,20000,0\n",
+            "payments,PAY-EXT-001,2026-01-05T10:00:00Z,90000,16,2,20000,0\n",
+        ],
+    )
+    monitor = StreamMonitor(CsvSource(path), interval=0.01, batch_size=1)
+    try:
+        assert monitor.poll_once() == 1
+        assert monitor.poll_once() == 1
+        data = monitor.latest()
+        assert data is not None
+        assert data.processed == 2
+        assert data.failed == 1
+        assert any(f.error_type == "ConflictingRecordError" for f in data.failures)
+        assert any(alert.kind == "failure" for alert in monitor.alerts())
+    finally:
+        monitor.stop()

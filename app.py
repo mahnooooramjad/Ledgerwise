@@ -11,6 +11,8 @@ from datetime import UTC
 from html import escape
 from pathlib import Path
 
+import threading
+
 import pandas as pd
 import streamlit as st
 
@@ -23,13 +25,22 @@ from ledgerwise.agents.llm_model import (
     suggest_rule,
 )
 from ledgerwise.agents.narrative import Narrative
+from ledgerwise.dashboard.monitor import StreamMonitor
 from ledgerwise.dashboard.service import run_dashboard_batch
 from ledgerwise.streaming.simulator import SCENARIOS
+from ledgerwise.streaming.source import CsvSource, SqliteSource
 
 FULL_TIMELINE = "Full timeline (all 14 scenarios)"
 OFFLINE_INVESTIGATOR = "Offline planner"
 LLM_INVESTIGATOR = "LLM (needs OPENAI_API_KEY)"
 STREAM_ORDER = ("sales", "inventory", "payments", "approvals", "returns", "customers")
+SIMULATED_SOURCE = "Simulated batch"
+CSV_SOURCE = "External CSV"
+DATABASE_SOURCE = "External database"
+REFRESH_INTERVAL = "2s"
+MONITOR_INTERVAL = 2.0
+_MONITORS_LOCK = threading.Lock()
+_MONITORS: dict[tuple[str, ...], StreamMonitor] = {}
 
 
 def _scenario_options() -> list[str]:
@@ -77,6 +88,50 @@ def _investigator_model(mode: str):
     if mode == LLM_INVESTIGATOR:
         return LLMInvestigatorModel.from_env()
     return None
+
+
+def _get_monitor(source_choice: str, csv_path: str, db_path: str, table: str, investigator_mode: str):
+    """Returns the shared monitor for the selected external source.
+
+    Requires:
+        - ``source_choice`` is ``CSV_SOURCE`` or ``DATABASE_SOURCE``.
+        - Path and table strings are non-empty.
+        - ``investigator_mode`` is one of the sidebar's investigator options.
+    Effects:
+        - Stops monitors for other source configurations.
+        - Creates and caches a monitor for this configuration once.
+    Returns:
+        - A ``StreamMonitor``; never a runtime or worker.
+    Raises:
+        - OSError/sqlite3.Error/ValueError for an unusable source path.
+    """
+    if source_choice == CSV_SOURCE:
+        path = Path(csv_path).expanduser().resolve()
+        key = (CSV_SOURCE, str(path), "", investigator_mode)
+        factory = lambda: StreamMonitor(
+            CsvSource(path), interval=MONITOR_INTERVAL, model=_investigator_model(investigator_mode)
+        )
+    elif source_choice == DATABASE_SOURCE:
+        path = Path(db_path).expanduser().resolve()
+        key = (DATABASE_SOURCE, str(path), table, investigator_mode)
+        factory = lambda: StreamMonitor(
+            SqliteSource(path, table),
+            interval=MONITOR_INTERVAL,
+            model=_investigator_model(investigator_mode),
+        )
+    else:
+        raise ValueError(f"not an external source: {source_choice}")
+
+    with _MONITORS_LOCK:
+        for old_key, old_monitor in list(_MONITORS.items()):
+            if old_key != key:
+                old_monitor.stop()
+                del _MONITORS[old_key]
+        monitor = _MONITORS.get(key)
+        if monitor is None:
+            monitor = factory()
+            _MONITORS[key] = monitor
+        return monitor
 
 
 def _last_run_label(data) -> str:
@@ -645,6 +700,86 @@ def _render_tabs(data) -> None:
             st.success("No failures recorded.")
 
 
+def _render_alerts(monitor) -> None:
+    """Renders newly published alerts and source diagnostics.
+
+    Requires:
+        - ``monitor`` is a ``StreamMonitor`` or ``None``.
+    Effects:
+        - Writes an alert table to the current Streamlit page.
+    Returns:
+        - ``None``.
+    Raises:
+        - Never raises intentionally.
+    """
+    if monitor is None:
+        return
+    alerts = monitor.alerts(limit=12)
+    errors = monitor.errors()
+    if not alerts and not errors:
+        return
+
+    st.subheader("Active alerts")
+    rows = [
+        {
+            "at": alert.at.astimezone(UTC).isoformat(),
+            "severity": alert.severity,
+            "kind": alert.kind,
+            "title": alert.title,
+            "detail": alert.detail,
+        }
+        for alert in alerts
+    ]
+    for message in errors:
+        rows.append(
+            {
+                "at": "",
+                "severity": "error",
+                "kind": "source",
+                "title": "SOURCE DIAGNOSTIC",
+                "detail": message,
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), width="stretch")
+
+
+@st.fragment(run_every=REFRESH_INTERVAL)
+def _render_results(source_choice: str, scenario, model, monitor) -> None:
+    """Refreshes detached data and renders the read-only results view.
+
+    Requires:
+        - ``source_choice`` is one of the sidebar data-source options.
+        - ``scenario`` is None or a valid scenario name.
+        - ``model`` is None or an ``InvestigatorModel``.
+        - ``monitor`` is a ``StreamMonitor`` for external modes, else ``None``.
+    Effects:
+        - Replaces only ``st.session_state['last_data']`` with a frozen DTO.
+        - Writes KPIs, charts, alerts and the six detail tabs.
+    Returns:
+        - ``None``.
+    Raises:
+        - Never raises intentionally; source errors are published as alerts.
+    """
+    if monitor is not None:
+        monitor.start()
+        data = monitor.latest()
+        if data is None:
+            monitor.poll_once()
+            data = monitor.latest()
+    else:
+        data = run_dashboard_batch(scenario, model=model)
+
+    if data is None:
+        st.info(f"Waiting for the first external record from {source_choice}...")
+        return
+
+    st.session_state["last_data"] = data
+    _render_alerts(monitor)
+    _render_kpis(data)
+    _render_chart(data)
+    _render_tabs(data)
+
+
 def main() -> None:
     """Renders the read-only Ledgerwise dashboard.
 
@@ -652,7 +787,7 @@ def main() -> None:
         - Streamlit is installed and the dashboard service is importable.
     Effects:
         - Reads/writes only ``selected_scenario`` and ``last_data`` in session state.
-        - May run a simulation batch when the user clicks the run button.
+        - May run a simulation batch or start a service-owned source monitor.
     Returns:
         - ``None``.
     Raises:
@@ -679,6 +814,20 @@ def main() -> None:
         )
         _render_sidebar_nav()
         st.header("Simulation")
+        st.markdown('<div class="sidebar-section">Data source</div>', unsafe_allow_html=True)
+        source_choice = st.radio(
+            "Data source",
+            (SIMULATED_SOURCE, CSV_SOURCE, DATABASE_SOURCE),
+            label_visibility="collapsed",
+        )
+        csv_path = ""
+        db_path = ""
+        table = "records"
+        if source_choice == CSV_SOURCE:
+            csv_path = st.text_input("CSV file", value="data/records.csv")
+        elif source_choice == DATABASE_SOURCE:
+            db_path = st.text_input("SQLite database", value="data/records.db")
+            table = st.text_input("Table", value="records")
         st.markdown('<div class="sidebar-section">Scenario</div>', unsafe_allow_html=True)
         st.session_state["selected_scenario"] = st.selectbox(
             "Scenario",
@@ -689,17 +838,43 @@ def main() -> None:
         st.markdown('<div class="sidebar-section">Investigator</div>', unsafe_allow_html=True)
         investigator_mode = st.radio("Investigator", (OFFLINE_INVESTIGATOR, LLM_INVESTIGATOR), label_visibility="collapsed")
         run_clicked = st.button("Run simulation", type="primary")
-        st.caption("No simulation runs automatically on initial load.")
+        st.caption("Auto refresh is on. 'Run simulation' forces a fresh batch or an immediate source poll.")
+
+    try:
+        model = _investigator_model(investigator_mode)
+    except MissingApiKeyError as exc:
+        st.sidebar.warning(f"{exc}; running with the offline planner.")
+        model = None
+
+    monitor = None
+    if source_choice != SIMULATED_SOURCE:
+        try:
+            monitor = _get_monitor(source_choice, csv_path, db_path, table, investigator_mode)
+        except Exception as exc:
+            st.sidebar.error(f"External source unavailable: {exc}")
+            source_choice = SIMULATED_SOURCE
+
+    if run_clicked:
+        if monitor is not None:
+            try:
+                monitor.poll_once()
+            except Exception as exc:
+                st.sidebar.error(f"Source poll failed: {exc}")
+        else:
+            scenario = _selected_scenario(st.session_state["selected_scenario"])
+            with st.spinner("Running simulation..."):
+                st.session_state["last_data"] = run_dashboard_batch(scenario, model=model)
 
     # Main header
     data = st.session_state["last_data"]
     last_run = _last_run_label(data)
+    source_status = source_choice if monitor is None else f"{source_choice} - polling"
     st.markdown(
         f"""
 <div class="page-header">
   <div>
     <div class="page-title">Ledgerwise Dashboard</div>
-    <div class="page-subtitle">Read-only Stage 4B dashboard. Runs a fresh runtime per simulation and stores only detached results. <span class="chart-time">{last_run}</span></div>
+    <div class="page-subtitle">Read-only Stage 4B dashboard. Runs a fresh runtime per simulation and stores only detached results. <span class="chart-time">{source_status} | {last_run}</span></div>
   </div>
   <div class="live-pill"><span class="live-dot"></span>LIVE</div>
 </div>
@@ -707,36 +882,8 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    if run_clicked:
-        scenario = _selected_scenario(st.session_state["selected_scenario"])
-        try:
-            model = _investigator_model(investigator_mode)
-        except MissingApiKeyError as exc:
-            st.sidebar.warning(f"{exc}; running with the offline planner.")
-            model = None
-        with st.spinner("Running simulation..."):
-            st.session_state["last_data"] = run_dashboard_batch(scenario, model=model)
-        data = st.session_state["last_data"]
-        # refresh header status on next natural render; data is set
-
-    data = st.session_state["last_data"]
-    if data is None:
-        st.markdown(
-            """
-<div class="empty-state">
-  <div class="t">No simulation run yet</div>
-  <div class="s">Select a scenario and click 'Run simulation' to view results.</div>
-</div>
-""",
-            unsafe_allow_html=True,
-        )
-        # Keep the exact text available for clarity/accessibility; visual card is primary.
-        st.info("Select a scenario and click 'Run simulation' to view results.")
-        return
-
-    _render_kpis(data)
-    _render_chart(data)
-    _render_tabs(data)
+    scenario = _selected_scenario(st.session_state["selected_scenario"])
+    _render_results(source_choice, scenario, model, monitor)
 
 
 if __name__ == "__main__":

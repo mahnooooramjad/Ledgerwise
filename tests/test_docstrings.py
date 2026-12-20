@@ -17,6 +17,7 @@ import pytest
 MODULES = [
     "ledgerwise.dashboard.model",
     "ledgerwise.dashboard.service",
+    "ledgerwise.dashboard.monitor",
     "ledgerwise.dsl.ast",
     "ledgerwise.dsl.errors",
     "ledgerwise.dsl.parser",
@@ -39,6 +40,7 @@ MODULES = [
     "ledgerwise.agents.audit_worker",
     "ledgerwise.agents.runtime",
     "ledgerwise.streaming.simulator",
+    "ledgerwise.streaming.source",
 ]
 
 

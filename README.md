@@ -53,6 +53,26 @@ $env:LEDGERWISE_LLM_MODEL = "gpt-4o-mini" # optional
 .\.venv\Scripts\python -m pytest -m live                  # the one test that calls OpenAI
 ```
 
+## External source (optional)
+
+The dashboard can poll an updating CSV or SQLite table instead of replaying the simulator. No manual click is required: a service-owned monitor submits each new record through the existing runtime, so window rules keep their history and alerts appear automatically. The Streamlit UI only reads frozen snapshots.
+
+Required columns: `stream`, `record_id`, `timestamp` (timezone-aware ISO 8601), plus **exactly** the metrics declared for that stream in `ledgerwise/dsl/validator.py` (`STREAM_SCHEMAS`). Undeclared metric columns and missing schema fields are reported as source diagnostics.
+
+**PowerShell**
+
+```powershell
+$csv = @'
+stream,record_id,timestamp,amount,vendor_id,overdue_invoices,overdue_amount,is_weekend
+payments,PAY-EXT-001,2026-01-05T09:00:00Z,72500,16,2,20000,0
+'@
+Set-Content -Path data\records.csv -Value $csv
+
+.\.venv\Scripts\python -m streamlit run app.py
+```
+
+In the sidebar choose **External CSV** (or **External database** for SQLite) and set the path/table. Keep **Run simulation** to force an immediate poll. The `Active alerts` table is derived from notifications, escalations and failures already produced by the rules; nothing is added to a policy at runtime.
+
 ## Task flow (one path per task)
 
 | Task | Flow | Result |
@@ -63,6 +83,7 @@ $env:LEDGERWISE_LLM_MODEL = "gpt-4o-mini" # optional
 | Investigate with the LLM | Set `OPENAI_API_KEY`, pick **LLM** in the sidebar, run a scenario with `DRILLDOWN`/`EXPLAIN` | Investigations tab shows `narrative`: causes, actions, confidence and any checked rule. |
 | Suggest a rule | Investigations tab → **Suggest a rule** → type a request | Draft shown with our parser/validator verdict; never added to a policy. |
 | Check the live API once | `.\.venv\Scripts\python -m pytest -m live` | The single real OpenAI call, only when a key is set. |
+| Watch an external source | Sidebar → **External CSV** or **External database** → set path/table | New records are polled automatically; alerts appear without clicking `Run simulation`. |
 
 This is the simplified workflow: one command (or one sidebar action) per task, no separate build step, no Java, and no network unless you explicitly choose the LLM.
 
@@ -73,7 +94,7 @@ This is the simplified workflow: one command (or one sidebar action) per task, n
 3. [`policies/broken.policy`](policies/broken.policy): syntax errors; 2 reported, 3 of 5 rules recovered.
 4. [`policies/invalid_semantics.policy`](policies/invalid_semantics.policy): rules that parse but are semantically wrong; 3 issues reported.
 5. [`ledgerwise/demo.py`](ledgerwise/demo.py): run it to see the ASTs, error recovery, validation and the automatic trigger.
-6. [`tests/`](tests/): 816 offline tests (the live API test is deselected by default); each file lists its partitions at the top.
+6. [`tests/`](tests/): 847 offline tests (the live API test is deselected by default); each file lists its partitions at the top.
 
 ## The 14 rules
 

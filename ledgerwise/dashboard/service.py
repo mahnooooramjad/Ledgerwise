@@ -37,6 +37,56 @@ def _selected_records(simulator: StreamSimulator, scenario: str | None):
     return simulator.scenario(scenario)
 
 
+def build_dashboard_data(runtime: LedgerwiseRuntime, *, scenario: str | None = None) -> DashboardData:
+    """Copies one runtime's current public state into a frozen DTO.
+
+    Requires:
+        - ``runtime`` is a ``LedgerwiseRuntime`` that has been started.
+        - ``scenario`` is None or a non-empty scenario name.
+    Effects:
+        - Reads snapshot, ledger and executor observers only; never returns
+          a live runtime, ledger, worker, queue or thread.
+    Returns:
+        - A detached ``DashboardData`` snapshot of the current runtime state.
+    Raises:
+        - TypeError/ValueError if ``runtime`` or ``scenario`` is invalid.
+    """
+    if not isinstance(runtime, LedgerwiseRuntime):
+        raise TypeError("runtime must be a LedgerwiseRuntime")
+    if scenario is not None and (not isinstance(scenario, str) or not scenario):
+        raise ValueError("scenario must be None or a non-empty str")
+
+    snapshot = runtime.snapshot()
+    events = tuple(runtime.ledger.events())
+    action_results = tuple(
+        result for event in events for result in runtime.ledger.results_for(event.event_id)
+    )
+    failures = tuple(runtime.failures)
+    suspended = tuple(
+        process
+        for process in ("auto_refunds",)  # known business process controlled by executor
+        if not runtime.executor.process_enabled(process)
+    )
+
+    return DashboardData(
+        scenario=scenario,
+        processed=int(snapshot["processed"]),
+        succeeded=int(snapshot["succeeded"]),
+        failed=int(snapshot["failed"]),
+        events=events,
+        telemetry_records=tuple(snapshot["records"]),
+        action_results=action_results,
+        notifications=tuple(runtime.executor.notifications()),
+        escalations=tuple(runtime.executor.escalations()),
+        held_payments=tuple(runtime.executor.held_payments()),
+        purchase_orders=tuple(runtime.executor.purchase_orders()),
+        suspended_processes=suspended,
+        quarantined_records=tuple(runtime.executor.quarantined()),
+        investigations=tuple(runtime.executor.investigations()),
+        failures=failures,
+    )
+
+
 def run_dashboard_batch(
     scenario: str | None = None,
     *,
@@ -82,35 +132,4 @@ def run_dashboard_batch(
         # Partial results are still available through public observers.
         pass
 
-    snapshot = runtime.snapshot()
-    events = tuple(runtime.ledger.events())
-    action_results = tuple(
-        result
-        for event in events
-        for result in runtime.ledger.results_for(event.event_id)
-    )
-    failures = tuple(runtime.failures)
-
-    suspended = tuple(
-        process
-        for process in ("auto_refunds",)  # known business process controlled by executor
-        if not runtime.executor.process_enabled(process)
-    )
-
-    return DashboardData(
-        scenario=scenario,
-        processed=int(snapshot["processed"]),
-        succeeded=int(snapshot["succeeded"]),
-        failed=int(snapshot["failed"]),
-        events=events,
-        telemetry_records=tuple(snapshot["records"]),
-        action_results=action_results,
-        notifications=tuple(runtime.executor.notifications()),
-        escalations=tuple(runtime.executor.escalations()),
-        held_payments=tuple(runtime.executor.held_payments()),
-        purchase_orders=tuple(runtime.executor.purchase_orders()),
-        suspended_processes=suspended,
-        quarantined_records=tuple(runtime.executor.quarantined()),
-        investigations=tuple(runtime.executor.investigations()),
-        failures=failures,
-    )
+    return build_dashboard_data(runtime, scenario=scenario)

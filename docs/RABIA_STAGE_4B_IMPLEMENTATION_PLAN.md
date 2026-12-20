@@ -136,5 +136,17 @@ sequenceDiagram
 - 3 reproduction-first bug fixes with logs: complete; see Section 7 with failing-test and fix commits.
 - Docs consolidation + README update: complete; single task-flow table and command list in `README.md`.
 - Optional LLM integration: complete; `run_dashboard_batch(model=...)`, `report.narrative` rendering and checked rule-suggestion box.
-- Full suite: `816 passed, 1 deselected` (the deselected test is the live OpenAI call).
+- Full suite: `847 passed, 1 deselected` (the deselected test is the live OpenAI call).
 - Stage 4A runtime/workers unchanged unless minimal verified bug fix required: enforced; no Stage 4A files were modified.
+
+## 10. Automatic discrepancy alerting and external sources
+
+Approved extension: the dashboard can consume an external, updating record source without a user clicking `Run simulation`.
+
+- Detection is unchanged: `Evaluator.evaluate`, the two role workers, `LedgerState`, `ActionExecutor` and `resolve_escalation` remain the only business logic.
+- New source layer (`ledgerwise/streaming/source.py`): `StreamSource` protocol, `CsvSource` (append-only row offset) and `SqliteSource` (`rowid` watermark). Rows are mapped exactly onto `STREAM_SCHEMAS`; undeclared metric columns and missing schema fields are reported as source diagnostics, not silently ignored.
+- New monitor (`ledgerwise/dashboard/monitor.py`): a service-owned background thread polls the source and calls `LedgerwiseRuntime.submit(record)` on one long-lived runtime for that source. This keeps `WindowStore` history between records, which is required by `avg`, `pct_change`, `sum`, `stddev` and `count_same`. No runtime, worker, queue, ledger or thread is stored in `st.session_state`.
+- `ledgerwise/dashboard/service.py` now exposes `build_dashboard_data(runtime, scenario=...)`; both the original fresh-runtime batch and the monitor use the same DTO assembly.
+- The UI (`app.py`) keeps the existing `Ledgerwise Dashboard` header, tab order and `Run simulation` button. It adds a Data source selector (simulated batch / CSV / SQLite), auto-refreshes the results view with `st.fragment(run_every="2s")`, and renders an `Active alerts` table derived only from `DashboardData.notifications`, `action_results` and `failures`. The `LIVE` pill now reflects polling.
+- A conflicting duplicate record ID still follows the existing path: `ConflictingRecordError` → `WorkerFailure(category=INGESTION)` → `DashboardData.failures` → alerts and the Failures tab.
+- Tests: `tests/test_stream_source.py` covers CSV tailing, SQLite watermarks and schema errors; `tests/test_dashboard.py` covers monitor publication, alert derivation and duplicate-ID failure. The initial-load AppTest now asserts an automatic simulated batch.
