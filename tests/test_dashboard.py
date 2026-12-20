@@ -31,6 +31,11 @@ External monitor:
 Simulated refresh:
 - a simulated batch is created only by clicking 'Run simulation'; fragment
   refreshes reuse the saved detached DTO instead of running the runtime again.
+
+RuntimeError partition:
+- a runtime-level failure is contained by the service instead of escaping, and
+  partial results stay detached; the monitor records start failures and still
+  publishes a DTO.
 """
 
 from __future__ import annotations
@@ -44,9 +49,10 @@ from pathlib import Path
 
 import pytest
 
+from ledgerwise.agents.base_worker import FailureCategory, WorkerFailure
 from ledgerwise.agents.investigator_agent import OfflineBackend, PlannerModel
 from ledgerwise.domain.ledger_state import LedgerState
-from ledgerwise.domain.records import AuditEvent
+from ledgerwise.domain.records import AuditEvent, Role
 from ledgerwise.dashboard.monitor import StreamMonitor
 from ledgerwise.domain.window_store import WindowStore
 from ledgerwise.runtime import LedgerOwnershipError, LedgerwiseRuntime
@@ -197,6 +203,24 @@ def test_failure_path_preserves_partial_results_and_diagnostics(tmp_path: Path) 
     # diagnostic details include worker/record/action context
     assert any(f.record_id for f in data.failures)
     assert any(f.error_type for f in data.failures)
+    _assert_no_live_runtime_refs(data)
+
+
+def test_service_contains_runtime_error_and_preserves_partial_results(monkeypatch) -> None:
+    service = _service()
+    original_run = service.LedgerwiseRuntime.run
+
+    def interrupted_run(self, records):
+        original_run(self, records)
+        raise RuntimeError("forced runtime-level failure")
+
+    monkeypatch.setattr(service.LedgerwiseRuntime, "run", interrupted_run)
+
+    data = service.run_dashboard_batch("revenue_drop")
+
+    assert data.scenario == "revenue_drop"
+    assert data.processed > 0
+    assert len(data.telemetry_records) == data.processed
     _assert_no_live_runtime_refs(data)
 
 
@@ -380,6 +404,27 @@ def test_monitor_submits_external_records_and_publishes_alerts(tmp_path) -> None
             for alert in monitor.alerts()
         )
         assert monitor.errors() == ()
+        _assert_no_live_runtime_refs(data)
+    finally:
+        monitor.stop()
+
+
+def test_monitor_records_runtime_start_failure_and_publishes_snapshot(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "records.csv"
+    _external_csv(path, ["payments,PAY-EXT-START,2026-01-05T09:00:00Z,100,16,2,20000,0\n"])
+    monitor_module = importlib.import_module("ledgerwise.dashboard.monitor")
+    monitor = StreamMonitor(CsvSource(path), interval=0.01, batch_size=10)
+
+    def failing_start(self) -> None:
+        raise RuntimeError("forced runtime start failure")
+
+    monkeypatch.setattr(monitor_module.LedgerwiseRuntime, "start", failing_start)
+    try:
+        assert monitor.poll_once() == 0
+        data = monitor.latest()
+        assert data is not None
+        assert data.processed == 0
+        assert any("runtime start failed" in error for error in monitor.errors())
         _assert_no_live_runtime_refs(data)
     finally:
         monitor.stop()
